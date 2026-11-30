@@ -11,6 +11,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { formatDisplayAddress } from "@/lib/address-format";
+import { EstimateInvite } from "@/components/estimate-invite";
+import { BEST_TIME_OPTIONS } from "@/lib/lead-form-values";
 import {
   APP_LEAD_DISCLOSURE_COPY,
   APP_NAME,
@@ -37,6 +39,7 @@ type ThankYouPayload = {
   panelModel?: string;
   paybackYears?: number;
   preferredContactMethod?: string;
+  bestTimeToContact?: string;
   quoteRequested?: boolean;
   referralCode?: string | null;
   reportUrl?: string;
@@ -61,6 +64,7 @@ const fallbackPayload: Required<Omit<ThankYouPayload, "reportUrl">> & {
   panelModel: "",
   paybackYears: 0,
   preferredContactMethod: "",
+  bestTimeToContact: "",
   quoteRequested: false,
   referralCode: null,
   systemKw: 0,
@@ -75,11 +79,11 @@ export function ThankYouClient() {
 
     try {
       const stored =
-        window.sessionStorage.getItem("solarLeadData") ||
         window.sessionStorage.getItem("solartelligenceThankYou") ||
+        window.sessionStorage.getItem("solarLeadData") ||
         window.sessionStorage.getItem("arizonaSolarThankYou");
       const parsed = stored ? (JSON.parse(stored) as ThankYouPayload) : {};
-      frame = window.requestAnimationFrame(() => setPayload(parsed));
+      frame = window.requestAnimationFrame(() => setPayload(parsed && typeof parsed.address === "string" && parsed.address.trim() ? parsed : {}));
     } catch {
       frame = window.requestAnimationFrame(() => setPayload({}));
     }
@@ -103,7 +107,7 @@ export function ThankYouClient() {
         source.emailDeliveryStatus
       ),
       preferredContactMethod: source.preferredContactMethod || "Not requested",
-      quoteRequested: Boolean(source.quoteRequested),
+      quoteRequested: source.quoteRequested === true,
       referralCode: source.referralCode || null,
       systemKw: safeNumber(source.systemKw),
       utilityBillUploaded: Boolean(source.utilityBillUploaded),
@@ -117,20 +121,17 @@ export function ThankYouClient() {
     hasStoredPayload && summary.firstName !== "there"
       ?`, ${summary.firstName}`
       : "";
-  const referralUrl =
-    summary.referralCode && typeof window !== "undefined"
-      ? `${window.location.origin}?ref=${encodeURIComponent(summary.referralCode)}`
-      : "";
-  const whatsappUrl = referralUrl
-    ? `https://wa.me/?text=${encodeURIComponent(
-        `I used Solartelligence to check my roof's solar potential. Check yours: ${referralUrl}`
-      )}`
-    : "";
-  const smsUrl = referralUrl
-    ? `sms:?body=${encodeURIComponent(
-        `Check your home's solar potential with Solartelligence: ${referralUrl}`
-      )}`
-    : "";
+  const callbackWindow = summary.quoteRequested && summary.preferredContactMethod === "Phone"
+    ? BEST_TIME_OPTIONS.find(time => time === summary.bestTimeToContact) : null;
+  if (!hasStoredPayload) {
+    return <main className="mx-auto max-w-2xl px-5 py-16 text-ink">
+      <h1 className="text-3xl font-semibold">{payload === null ? "Checking for your report" : "No report saved in this tab"}</h1>
+      {payload !== null && <>
+        <p className="my-4 leading-7 text-ink-muted">If you already requested a report, check your email or return to the tab where you submitted it.</p>
+        <Link href="/" className="btn btn-secondary min-h-11 px-5">Start an estimate</Link>
+      </>}
+    </main>;
+  }
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-black text-ink">
@@ -151,9 +152,7 @@ export function ThankYouClient() {
                   : `Your solar report is ready${nameSuffix}.`}
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-7 text-slate-300">
-                {!hasStoredPayload
-                  ? "This page is normally opened after a report request. Return to your estimate to generate or request a report."
-                  : summary.quoteRequested
+                {summary.quoteRequested
                   ? summary.emailDeliveryStatus === "sent"
                     ? "Your report is ready, your email was sent, and your optional installer follow-up request was recorded."
                     : `${emailDeliveryCopy.message} Your optional installer follow-up request was recorded.`
@@ -179,7 +178,7 @@ export function ThankYouClient() {
               href="/"
               className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/8 px-5 py-3 text-sm font-semibold text-ink transition hover:border-sky-200/35 hover:bg-sky-200/12"
             >
-              Back to my estimate
+              Start another estimate
             </Link>
           </div>
 
@@ -265,7 +264,9 @@ export function ThankYouClient() {
                   }
                   body={
                     summary.quoteRequested
-                      ? "A solar professional may contact you using your selected preference."
+                      ? callbackWindow
+                        ? `You asked for a phone call. Preferred time: ${callbackWindow}. This is a preference, not a booked appointment.`
+                        : "A solar professional may contact you using your selected preference."
                       : "No solar-provider contact was requested with this report."
                   }
                 />
@@ -279,54 +280,7 @@ export function ThankYouClient() {
             </article>
           </div>
 
-          <section className="mt-5 rounded-card border border-amber-300/14 bg-amber-300/[0.055] p-5">
-            <p className="text-xs font-semibold text-amber-100">
-                Share Your Report
-            </p>
-            <h2 className="mt-3 text-2xl font-semibold text-ink">
-              Know someone curious about solar?
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-300">
-              Share your report link so friends, family, or neighbors can check
-              their own property.
-            </p>
-            {referralUrl ? (
-              <>
-                <div className="mt-4 grid gap-2 sm:grid-cols-3">
-                  <a
-                    href={whatsappUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-full border border-white/10 bg-white/[0.06] px-4 py-2.5 text-center text-sm font-semibold text-ink transition hover:bg-white/[0.1]"
-                  >
-                    Share on WhatsApp
-                  </a>
-                  <a
-                    href={smsUrl}
-                    className="rounded-full border border-white/10 bg-white/[0.06] px-4 py-2.5 text-center text-sm font-semibold text-ink transition hover:bg-white/[0.1]"
-                  >
-                    Share via text
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(referralUrl);
-                    }}
-                    className="btn btn-secondary px-4 py-2.5"
-                  >
-                    Copy link
-                  </button>
-                </div>
-                <p className="mt-3 break-all text-xs leading-5 text-slate-400">
-                  {referralUrl}
-                </p>
-              </>
-            ) : (
-              <p className="mt-3 text-sm leading-6 text-slate-400">
-                The sharing link will appear when the saved report data is loaded.
-              </p>
-            )}
-          </section>
+          <EstimateInvite origin={window.location.origin} referralCode={summary.referralCode} />
         </div>
       </section>
     </main>
