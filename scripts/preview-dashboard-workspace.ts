@@ -26,6 +26,9 @@ let leads = Array.from({ length: 64 }, (_, index) => {
     installer_contact_consent: [true, false, null][index % 3],
     preferred_contact_method: index % 2 === 0 ? "Email" : "Phone",
     best_time_to_contact: index === 3 ? "Weekend" : null,
+    solar_timeline: index === 3 ? "1-3 months" : null,
+    owns_home: index === 3 ? "Own" : null,
+    quote_notes: index === 3 ? "Can my detached garage support panels?" : index === 1 ? "Private report-only QA note" : null,
     quote_requested: index % 3 === 2,
     address: `${index + 1} QA Test Way, Mesa, AZ 85201`,
     status: stages[index % stages.length],
@@ -117,13 +120,16 @@ const fixtureServer = createServer(async (request, response) => {
     const projected = matching.slice(0, limit).map((lead) => {
       if (!url.searchParams.get("select")?.includes("snapshot_version:"))
         return lead;
-      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, ...record } = lead;
+      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, ...record } = lead;
       const columns = url.searchParams.get("select")?.split(",").map(col => col.trim()) ?? [];
       return {
         ...record,
         ...(columns.includes("installer_contact_consent") ? { installer_contact_consent } : {}),
         ...(columns.includes("preferred_contact_method") ? { preferred_contact_method } : {}),
         ...(columns.includes("best_time_to_contact") ? { best_time_to_contact } : {}),
+        ...(columns.includes("solar_timeline") ? { solar_timeline } : {}),
+        ...(columns.includes("owns_home") ? { owns_home } : {}),
+        ...(columns.includes("quote_notes") ? { quote_notes } : {}),
         snapshot_version: snapshot.version,
         snapshot_created_at: snapshot.createdAt,
         snapshot_bill: snapshot.monthlyBill,
