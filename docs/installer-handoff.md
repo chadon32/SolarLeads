@@ -6,6 +6,10 @@ In Dashboard > Lead pipeline, filter Installer contact to Installer contact requ
 
 When a homeowner opts in, they may write a question or edit a starter about savings, the roof, or battery backup. Opting out clears the draft question. Open the lead's installer follow-up section for their stated timeline, ownership and question, when available. Start the conversation with that question rather than asking them to repeat it. Notes are not added to analytics or to the lead CSV. This uses existing lead columns; older records do not acquire inferred preferences.
 
+Start in Dashboard > Overview > First-response inbox. It lists explicit installer requests marked New or Quote Requested within the selected submission period, oldest submission first. The current report form saves fresh opt-ins as Quote Requested. Review jumps to the selected pipeline record; it does not send a message or change the stage. If the inbox looks short, widen the submission period. This is a work list, not proof someone has or has not called.
+
+On the homeowner's receipt, Invite a neighbor shares the public start page, never the private PDF. If the saved receipt has a supported referral code it is included; otherwise the invitation still works as a direct link. A report-only submission from a referred neighbor remains report-only. To evaluate this feature, use referral-linked submissions and their subsequent installer requests or won stages, not the number of times someone tapped Share.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.

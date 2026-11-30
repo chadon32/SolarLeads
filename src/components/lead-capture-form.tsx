@@ -670,6 +670,7 @@ export function LeadCaptureForm({
             payload.lead.reportSummary?.paybackYears ?? metrics.paybackYears,
           preferredContactMethod: values.preferredContactMethod,
           emailDeliveryStatus: payload.lead.emailDeliveryStatus,
+          bestTimeToContact: values.installerContactConsent && values.preferredContactMethod === "Phone" ? values.bestTimeToContact : "",
           quoteRequested: values.installerContactConsent,
           referralCode: payload.lead.referralCode,
           reportUrl: payload.lead.reportUrl,
