@@ -165,7 +165,7 @@ function buildLeadNotes(values: FormValues) {
     `Home ownership: ${values.ownsHome}`,
     `Solar timeline: ${values.solarTimeline}`,
   ];
-  const notes = values.notes.trim();
+  const notes = values.installerContactConsent ? values.notes.trim() : "";
 
   return notes ? [...context, `Homeowner notes: ${notes}`].join("\n") : context.join("\n");
 }
@@ -863,6 +863,7 @@ export function LeadCaptureForm({
                     updateField("preferredContactMethod", "");
                     updateField("bestTimeToContact", "");
                     updateField("phone", "");
+                    updateField("notes", "");
                   }
                 }} />
               <span>
@@ -902,29 +903,14 @@ export function LeadCaptureForm({
               />
               </>
             ) : null}
-            {/* Collapsed by default. It is the only free-text field here and
-                it is entirely optional, so an always-open textarea just adds
-                visible weight to the form for the majority who skip it. The
-                value is still submitted normally once opened. */}
-            <details className="group sm:col-span-2">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-sky-100/85 transition hover:text-sky-100 [&::-webkit-details-marker]:hidden">
-                <span
-                  aria-hidden="true"
-                  className="text-base leading-none transition-transform group-open:rotate-45"
-                >
-                  +
-                </span>
-                Add a note for the installer (optional)
-              </summary>
-              <div className="mt-3">
-                <TextAreaField
-                  label="Notes"
-                  value={values.notes}
-                  onChange={(value) => updateField("notes", value)}
-                  placeholder="Anything a solar specialist should know? Roof concerns, battery interest, timeline, or utility questions..."
-                />
-              </div>
-            </details>
+            {values.installerContactConsent && (
+              <details className="sm:col-span-2">
+                <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-sky-100">
+                  Add a question for the installer (optional)
+                </summary>
+                <InstallerQuestionField value={values.notes} onChange={value => updateField("notes", value)} />
+              </details>
+            )}
           </div>
 
           <UtilityBillUploadCard
@@ -1237,27 +1223,41 @@ function SelectField({
   );
 }
 
-function TextAreaField({
-  label,
+const installerQuestionStarters = [
+  ["Savings", "How much of my electric bill would I still pay after going solar?"],
+  ["My roof", "What would you check on my roof before recommending panels?"],
+  ["Battery backup", "What could a battery keep running during an outage at my home?"],
+] as const;
+
+function InstallerQuestionField({
   onChange,
-  placeholder,
   value,
 }: {
-  label: string;
   onChange: (value: string) => void;
-  placeholder: string;
   value: string;
 }) {
-  const inputId = toFieldId(label);
+  const input = useRef<HTMLTextAreaElement>(null);
 
   return (
     <div className="block">
-      <FieldLabel htmlFor={inputId} label={label} />
+      <FieldLabel htmlFor="lead-installer-question" label="Your question or note" />
+      <p id="lead-question-hint" className="mb-2 text-sm text-ink-muted">Write your own, or start with a topic and edit the question.</p>
+      {!value && <div role="group" aria-label="Question starters" className="mb-3 flex flex-wrap gap-2">
+        {installerQuestionStarters.map(([topic, question]) => (
+          <button key={topic} type="button" className="min-h-11 rounded-full border border-ridge px-4 text-sm font-semibold text-sky-100 hover:border-sky-200"
+            onClick={() => { onChange(question); input.current?.focus(); }}>
+            {topic}
+          </button>
+        ))}
+      </div>}
       <textarea
-        id={inputId}
+        ref={input}
+        id="lead-installer-question"
+        aria-describedby="lead-question-hint"
+        maxLength={3600}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
+        placeholder="What would you like the installer to answer first?"
         className={`${fieldInputBase} ${fieldInputNormal} min-h-28 resize-y leading-7`}
       />
     </div>

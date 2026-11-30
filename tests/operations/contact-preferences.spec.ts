@@ -22,6 +22,7 @@ test("overview, filtered pipeline, details and CSV agree on explicit installer r
   expect(rows).toHaveLength(22);
   for (const line of rows) expect(line).toMatch(/,Installer contact requested,(Email,|Phone,(Weekend)?)$/);
   expect(rows.some(line => line.endsWith(",Phone,Weekend"))).toBe(true);
+  expect(csv).not.toContain("Can my detached garage");
   const search = page.getByRole("textbox", { name: "Search leads" });
   const details = page.locator("#crm-selected-lead");
   await search.fill("QA Homeowner 01");
@@ -29,12 +30,18 @@ test("overview, filtered pipeline, details and CSV agree on explicit installer r
   await expect(details.getByRole("link", { name: "Draft email" })).toHaveAttribute("href", "mailto:qa-1@example.test");
   await search.fill("QA Homeowner 04");
   await expect(details).toContainText("Preferred callback time: Weekend");
+  const brief = details.getByRole("group", { name: "Conversation brief" });
+  await expect(brief).toContainText("Can my detached garage support panels?");
+  await expect(brief).toContainText("Solar timeline: 1-3 months");
+  await expect(brief).toContainText("Owns the home");
   await expect(details.getByRole("link", { name: "Call homeowner" })).toHaveAttribute("href", "tel:+12025550147");
   await expect(details.getByRole("link", { name: "Draft email" })).toHaveCount(0);
   await filter.selectOption("report");
   await expect(page.getByText("No leads match this view")).toBeVisible();
   await search.fill("QA Homeowner 02");
   await expect(details.getByText("Report only", { exact: true })).toBeVisible();
+  await expect(brief).toHaveCount(0);
+  expect(await page.content()).not.toContain("Private report-only QA note");
   await expect(details.getByText("Preferred installer contact method")).toHaveCount(0);
   await expect(page.locator('a[href^="mailto:"], a[href^="tel:"]').filter({ visible: true })).toHaveCount(0);
   await filter.selectOption("unknown");
