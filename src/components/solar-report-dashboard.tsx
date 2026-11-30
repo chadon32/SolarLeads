@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
+import { trackEvent } from "@/lib/analytics";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -212,6 +213,7 @@ export function SolarReportDashboard({
   const openSendReport = () => {
     setActiveTab("send");
     window.requestAnimationFrame(() => {
+      document.getElementById("report-tab-send")?.focus({ preventScroll: true });
       document
         .getElementById("report-dashboard")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -256,6 +258,21 @@ export function SolarReportDashboard({
         aria-labelledby={`report-tab-${activeTab}`}
         className="mt-4"
       >
+          {sendReportContent && (activeTab === "savings" || activeTab === "financing") && (
+            <aside aria-label="Installer review" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3">
+              <div>
+                <p className="font-semibold text-ink">Want an installer to check these numbers?</p>
+                <p className="text-sm leading-6 text-ink-muted">Get your report and choose whether an installer may contact you.</p>
+              </div>
+              <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-sky-200/40 px-4 text-sm font-semibold text-ink hover:border-sky-200"
+                onClick={() => {
+                  openSendReport();
+                  try {
+                    trackEvent("installer_review_cta_opened", { placement: activeTab });
+                  } catch { /* The form remains usable when analytics is unavailable. */ }
+                }}>See report and contact options</button>
+            </aside>
+          )}
           {activeTab === "overview" ? (
             <ReportOverviewTab
               analysis={analysis}

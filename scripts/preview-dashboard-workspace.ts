@@ -22,9 +22,10 @@ let leads = Array.from({ length: 64 }, (_, index) => {
     id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
     name: `QA Homeowner ${String(index + 1).padStart(2, "0")}`,
     email: `qa-${index + 1}@example.test`,
-    phone: "",
+    phone: index === 3 ? "(202) 555-0147" : "",
     installer_contact_consent: [true, false, null][index % 3],
     preferred_contact_method: index % 2 === 0 ? "Email" : "Phone",
+    best_time_to_contact: index === 3 ? "Weekend" : null,
     quote_requested: index % 3 === 2,
     address: `${index + 1} QA Test Way, Mesa, AZ 85201`,
     status: stages[index % stages.length],
@@ -116,12 +117,13 @@ const fixtureServer = createServer(async (request, response) => {
     const projected = matching.slice(0, limit).map((lead) => {
       if (!url.searchParams.get("select")?.includes("snapshot_version:"))
         return lead;
-      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, ...record } = lead;
+      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, ...record } = lead;
       const columns = url.searchParams.get("select")?.split(",").map(col => col.trim()) ?? [];
       return {
         ...record,
         ...(columns.includes("installer_contact_consent") ? { installer_contact_consent } : {}),
         ...(columns.includes("preferred_contact_method") ? { preferred_contact_method } : {}),
+        ...(columns.includes("best_time_to_contact") ? { best_time_to_contact } : {}),
         snapshot_version: snapshot.version,
         snapshot_created_at: snapshot.createdAt,
         snapshot_bill: snapshot.monthlyBill,

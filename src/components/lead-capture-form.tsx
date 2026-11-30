@@ -146,7 +146,7 @@ const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 const leadFieldIds: Partial<Record<keyof FormValues, string>> = {
   name: "lead-name",
   email: "lead-email",
-  phone: "lead-phone-optional",
+  phone: "lead-callback-number",
   electricBillRange: "lead-average-monthly-electric-bill",
   monthlyBill: "lead-average-monthly-electric-bill",
   address: "lead-address",
@@ -308,11 +308,6 @@ export function LeadCaptureForm({
 
     if (!isValidEmail(values.email)) {
       nextErrors.email = "Enter a valid email address.";
-    }
-
-    if (values.phone.trim() && !isValidUsPhoneNumber(values.phone)) {
-      nextErrors.phone =
-        "Enter a valid 10-digit US phone number or leave it blank.";
     }
 
     if (values.address.trim().length < 8) {
@@ -742,7 +737,7 @@ export function LeadCaptureForm({
             <div>
               <h3 className="text-2xl font-semibold text-ink">Send my full solar report</h3>
               <p className="mt-2 max-w-xl text-[0.9375rem] leading-7 text-ink-muted">
-                We&rsquo;ll email you the full PDF report for this estimate.
+              We&rsquo;ll email you the full PDF report for this estimate. You can also ask an installer to discuss it. A phone number is not needed for a report or email follow-up.
               </p>
             </div>
             <p className="text-sm text-ink-dim">
@@ -817,16 +812,6 @@ export function LeadCaptureForm({
               type="email"
               autoComplete="email"
             />
-            <Field
-              label="Phone (optional)"
-              value={values.phone}
-              onChange={(value) => updateField("phone", formatPhoneForDisplay(value))}
-              error={errors.phone}
-              placeholder="Your phone number"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-            />
             <SelectField
               label="Average monthly electric bill"
               required
@@ -870,20 +855,43 @@ export function LeadCaptureForm({
               options={SOLAR_TIMELINE_OPTIONS}
               error={errors.solarTimeline}
             />
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3 sm:col-span-2">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-200"
+                checked={values.installerContactConsent} onChange={event => {
+                  updateField("installerContactConsent", event.target.checked);
+                  if (!event.target.checked) {
+                    updateField("preferredContactMethod", "");
+                    updateField("bestTimeToContact", "");
+                    updateField("phone", "");
+                  }
+                }} />
+              <span>
+                <span className="block text-sm font-semibold text-ink">Optional installer follow-up</span>
+                <span className="mt-1 block text-sm leading-6 text-ink-muted">{APP_LEAD_DISCLOSURE_COPY}</span>
+              </span>
+            </label>
             {values.installerContactConsent ? (
               <SelectField
                 label="Preferred contact method"
               required
                 value={values.preferredContactMethod}
-                onChange={(value) =>
-                  updateField("preferredContactMethod", value)
-                }
+                onChange={(value) => {
+                  updateField("preferredContactMethod", value);
+                  if (value !== "Phone") {
+                    updateField("phone", "");
+                    updateField("bestTimeToContact", "");
+                  }
+                }}
                 options={CONTACT_METHOD_OPTIONS}
                 error={errors.preferredContactMethod}
               />
             ) : null}
             {values.installerContactConsent &&
             values.preferredContactMethod === "Phone" ? (
+              <>
+              <Field label="Callback number" required value={values.phone}
+                onChange={value => updateField("phone", formatPhoneForDisplay(value))}
+                error={errors.phone} placeholder="10-digit US phone number" type="tel" inputMode="tel" autoComplete="tel" />
               <SelectField
                 label="Best time to contact"
               required
@@ -892,6 +900,7 @@ export function LeadCaptureForm({
                 options={BEST_TIME_OPTIONS}
                 error={errors.bestTimeToContact}
               />
+              </>
             ) : null}
             {/* Collapsed by default. It is the only free-text field here and
                 it is entirely optional, so an always-open textarea just adds
@@ -923,31 +932,6 @@ export function LeadCaptureForm({
             onChange={handleUtilityBillChange}
             onRemove={handleUtilityBillRemove}
           />
-
-          <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-card border border-white/10 bg-slate-950/34 px-4 py-4 text-left">
-            <input
-              type="checkbox"
-              checked={values.installerContactConsent}
-              onChange={(event) => {
-                const checked = event.target.checked;
-                updateField("installerContactConsent", checked);
-
-                if (!checked) {
-                  updateField("preferredContactMethod", "");
-                  updateField("bestTimeToContact", "");
-                }
-              }}
-              className="mt-0.5 h-5 w-5 shrink-0 accent-sky-200"
-            />
-            <span>
-              <span className="block text-sm font-semibold text-ink">
-                Optional installer follow-up
-              </span>
-              <span className="mt-1 block text-sm leading-6 text-slate-400">
-                {APP_LEAD_DISCLOSURE_COPY}
-              </span>
-            </span>
-          </label>
 
           {turnstileSiteKey ? (
             <div className="mt-4 flex justify-center">

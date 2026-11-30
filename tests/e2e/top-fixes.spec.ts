@@ -95,7 +95,7 @@ test("required report fields are marked and the bill range matches the bill", as
   for (const name of ["Name", "Email", "Owns home or rents", "Solar timeline"]) {
     await expect(page.getByLabel(name, { exact: true })).toHaveAttribute("aria-required", "true");
   }
-  await expect(page.getByLabel("Phone (optional)", { exact: true })).not.toHaveAttribute("aria-required", "true");
+  await expect(page.getByLabel("Callback number", { exact: true })).toHaveCount(0);
   await expect(page.getByText("* Required", { exact: false }).first()).toBeVisible();
   const bill = page.getByLabel("Average monthly electric bill", { exact: true });
   await expect(bill.locator("option:checked")).toHaveText("$200–$299");

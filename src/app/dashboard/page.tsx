@@ -89,6 +89,7 @@ type DashboardLead = {
   quote_requested?: boolean | null;
   installer_contact_consent?: boolean | null;
   preferred_contact_method?: string | null;
+  best_time_to_contact?: string | null;
   solar_suitability_score?: number | null;
   twenty_year_savings?: number | null;
   utility_bill_file_path?: string | null;
@@ -302,7 +303,7 @@ export default async function DashboardPage({
 
     return {
       id: lead.id,
-      contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method),
+      contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
       name: formatName(lead.name),
       email: lead.email,
       phone: lead.phone ?? "",
