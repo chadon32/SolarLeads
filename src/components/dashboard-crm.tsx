@@ -32,6 +32,8 @@ import { formatName } from "@/lib/name-format";
 import type { InstallerBrief } from "@/lib/installer-brief";
 import { InstallerConversationBrief } from "./installer-conversation-brief";
 import { ReminderAgenda, ReminderEditor } from "./dashboard-reminders";
+import { ReportDeliveryDetail, ReportDeliveryQueue } from "./dashboard-report-delivery";
+import type { ReportDelivery } from "@/lib/report-delivery-queue";
 import {
   LEAD_SCORE_EXPLANATION,
   type LeadScoreLabel,
@@ -58,6 +60,7 @@ export type DashboardCrmLead = {
   contact: { request: ContactRequest; preferredMethod: string | null; callbackTime?: string | null };
   installerBrief?: InstallerBrief | null;
   nextFollowUpAt?: string | null;
+  reportDelivery?: ReportDelivery;
   name: string;
   email: string;
   phone: string;
@@ -856,6 +859,7 @@ export function DashboardCrm({
           if (!scopedLeadIds.has(id)) setPeriod("all");
           openLead(id);
         }} />
+        <ReportDeliveryQueue leads={scopedLeads} onOpen={openLead} />
         <DashboardFollowUps
           leads={scopedLeads}
           queue={queue}
@@ -1045,6 +1049,7 @@ export function DashboardCrm({
             >
               {selectedLead ? (
                 <LeadDetailPanel
+                  onReportAccepted={id => setLeadItems(items => items.map(item => item.id === id ? { ...item, reportDelivery: "accepted" } : item))}
                   followUps={followUpsForSelected}
                   lead={selectedLead}
                   onReminderSaved={(id, at, updatedAt) => setLeadItems(items =>
@@ -1332,6 +1337,7 @@ function LeadPipelineCard({
 }
 
 function LeadDetailPanel({
+  onReportAccepted,
   onReminderSaved,
   followUps,
   lead,
@@ -1346,6 +1352,7 @@ function LeadDetailPanel({
   utilityBillUnavailable,
 }: {
   onReminderSaved: (id: string, at: string | null, updatedAt: string) => void;
+  onReportAccepted: (id: string) => void;
   followUps: DashboardCrmFollowUp[];
   lead: DashboardCrmLead;
   isDeleting: boolean;
@@ -1436,6 +1443,7 @@ function LeadDetailPanel({
           <p className="mt-1 text-sm text-ink-muted">No usable contact details for the requested method.</p>}
       </section>}
       <ReminderEditor key={lead.id} lead={lead} onSaved={onReminderSaved} />
+      <ReportDeliveryDetail key={lead.id + ":" + lead.email} lead={lead} onAccepted={onReportAccepted} />
       <div className="mt-5 grid gap-3 text-sm md:grid-cols-2">
         <DetailRow label="Email" value={lead.email} />
         <DetailRow label="Phone" value={lead.phone} />

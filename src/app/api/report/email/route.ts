@@ -15,12 +15,14 @@ import { sendHomeownerReportEmail } from "@/lib/notifications";
 import { buildReportViewerUrl } from "@/lib/report-access";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import { readReportDelivery, retryableReportDelivery } from "@/lib/report-delivery-queue";
 
 export const runtime = "nodejs";
 
 const reportEmailSchema = z
   .object({
     leadId: z.string().uuid(),
+    expectedEmail: z.string().trim().email().max(320).optional(),
   })
   .strict();
 
@@ -127,15 +129,14 @@ export async function POST(request: Request) {
       );
     }
 
-    if (data.email_sent_at) {
-      return NextResponse.json({ message: "This report email has already been accepted for delivery." });
+    if (parsed.data.expectedEmail !== undefined && parsed.data.expectedEmail !== data.email) {
+      return NextResponse.json({ message: "The saved recipient changed. Refresh the dashboard before retrying." }, { status: 409 });
     }
-
-    if (
-      data.notification_status === "homeowner_email_sending" ||
-      data.notification_status === "homeowner_email_needs_review" ||
-      data.notification_status === "homeowner_email_sent"
-    ) {
+    const state = readReportDelivery(data.notification_status, data.email_sent_at);
+    if (state === "accepted") {
+      return NextResponse.json({ leadId: data.id, delivery: "accepted", message: "This report email has already been accepted for delivery." });
+    }
+    if (!retryableReportDelivery(state)) {
       return NextResponse.json(
         { message: "Delivery is in progress or needs review. Check the email provider before retrying." },
         { status: 409 }
@@ -156,6 +157,7 @@ export async function POST(request: Request) {
       .from("leads")
       .update({ notification_status: "homeowner_email_sending", updated_at: new Date().toISOString() })
       .eq("id", data.id)
+      .eq("email", data.email)
       .is("email_sent_at", null);
     claim = data.notification_status == null
       ? claim.is("notification_status", null)
@@ -229,6 +231,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       message: "The saved homeowner report email was accepted for delivery.",
+      leadId: data.id, delivery: "accepted",
       messageId: result.messageId ?? null,
     });
   } catch (error) {

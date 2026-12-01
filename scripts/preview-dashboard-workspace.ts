@@ -23,6 +23,8 @@ let leads = Array.from({ length: 64 }, (_, index) => {
     id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
     name: `QA Homeowner ${String(index + 1).padStart(2, "0")}`,
     email: `qa-${index + 1}@example.test`,
+    notification_status: ["homeowner_email_sent", "homeowner_email_failed", "homeowner_email_needs_review", "homeowner_email_sending", "homeowner_email_skipped", "homeowner_email_failed"][index] ?? null,
+    email_sent_at: index === 0 ? createdAt : null,
     phone: [3, 24, 36, 48].includes(index) ? "(202) 555-0147" : "",
     installer_contact_consent: [true, false, null][index % 3],
     preferred_contact_method: index % 2 === 0 && ![24, 36, 48].includes(index) ? "Email" : "Phone",
@@ -143,10 +145,12 @@ const fixtureServer = createServer(async (request, response) => {
           return Object.fromEntries(Object.entries(lead).filter(([key]) => columns.includes(key)));
         return lead;
       }
-      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, next_follow_up_at, ...record } = lead;
+      const { report_snapshot: snapshot, notification_status, email_sent_at, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, next_follow_up_at, ...record } = lead;
       const columns = url.searchParams.get("select")?.split(",").map(col => col.trim()) ?? [];
       return {
         ...record,
+        ...(columns.includes("notification_status") ? { notification_status } : {}),
+        ...(columns.includes("email_sent_at") ? { email_sent_at } : {}),
         ...(columns.includes("installer_contact_consent") ? { installer_contact_consent } : {}),
         ...(columns.includes("preferred_contact_method") ? { preferred_contact_method } : {}),
         ...(columns.includes("best_time_to_contact") ? { best_time_to_contact } : {}),

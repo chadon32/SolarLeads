@@ -34,9 +34,10 @@ export function installerContactAction(lead: { contact: { request: ContactReques
 
 // Keep available consent fields even if a database is missing other optional columns.
 // Remember only explicit missing-column errors, and only for this page request.
+export const DASHBOARD_CONTACT_COLUMNS = ["installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "owns_home", "solar_timeline", "quote_notes", "next_follow_up_at"];
 export function withDashboardContactColumns<T extends { error: { code?: string; message: string } | null }>(
   query: (columns: string) => Promise<T>,
-  optionalColumns: string[] = ["installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "owns_home", "solar_timeline", "quote_notes", "next_follow_up_at"],
+  optionalColumns: string[] = DASHBOARD_CONTACT_COLUMNS,
 ) {
   let optional = optionalColumns;
   return async (columns: string): Promise<T> => {
