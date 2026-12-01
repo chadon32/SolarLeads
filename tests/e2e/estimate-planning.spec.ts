@@ -171,6 +171,74 @@ test("annual utility usage compares both layouts and only changes the estimate o
   expect(traffic.some(value => /9(?:,|%2C)437|999(?:,|%2C)999/i.test(value))).toBe(false);
 });
 
+test("finds a matching layout locally, applies it only on request, and restores the previous count", async ({ page }) => {
+  await page.goto("/estimate?panels=5&address=" + encodeURIComponent(TEST_ADDRESS));
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  const tool = page.getByRole("region", { name: /Can my roof match/ });
+  const input = tool.getByLabel("Annual electricity use (kWh)");
+  const counts = page.getByRole("region", { name: "How this estimate was calculated" });
+  const requests: string[] = [];
+  page.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) requests.push(r.url() + (r.postData() ?? "")); });
+  await expect(tool.getByRole("button", { name: "Find a matching layout" })).toHaveCount(0);
+  await input.fill("4,037");
+  await tool.getByRole("button", { name: "Find a matching layout" }).click();
+  await expect(tool).toContainText("Smallest modeled match: 7 panels, about 4,046 kWh AC");
+  await expect(counts).toContainText("from 5 panels");
+  await tool.getByRole("button", { name: "Try this 7-panel layout" }).click();
+  await expect(counts).toContainText("from 7 panels");
+  await expect(tool).toContainText("Your current layout already uses this count");
+  await tool.getByRole("button", { name: "Restore previous layout (5 panels)" }).click();
+  await expect(counts).toContainText("from 5 panels");
+  await input.fill("999,991");
+  await expect(tool.getByRole("button", { name: /Try this/ })).toHaveCount(0);
+  await tool.getByRole("button", { name: "Find a matching layout" }).click();
+  await expect(tool).toContainText("No modeled panel count on this roof reaches your annual use");
+  expect(requests.some(value => /4037|4(?:,|%2C)037|999991|999(?:,|%2C)991|\/api\/leads(?:\?|$)/i.test(value))).toBe(false);
+});
+
+test("an unavailable layout worker leaves the layout intact and allows a retry", async ({ page }) => {
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  const tool = page.getByRole("region", { name: /Can my roof match/ });
+  await tool.getByLabel("Annual electricity use (kWh)").fill("1000");
+  await page.evaluate(() => {
+    window.Worker = new Proxy(window.Worker, { construct(target) {
+      window.Worker = target;
+      throw new Error("Synthetic worker error");
+    } });
+  });
+  await tool.getByRole("button", { name: "Find a matching layout" }).click();
+  await expect(tool).toContainText("Your current layout is unchanged");
+  await expect(tool.getByRole("button", { name: "Retry layout search" })).toBeVisible();
+  await expect(tool.getByRole("button", { name: /Try this/ })).toHaveCount(0);
+  await tool.getByRole("button", { name: "Retry layout search" }).click();
+  await expect(tool).toContainText("Smallest modeled match: 2 panels");
+});
+
+test("a homeowner can stop an unfinished layout search without accepting a stale result", async ({ page }) => {
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  const tool = page.getByRole("region", { name: /Can my roof match/ });
+  const input = tool.getByLabel("Annual electricity use (kWh)");
+  await input.fill("1001");
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    window.Worker = new Proxy(window.Worker, { construct() {
+      return { postMessage() { root.dataset.layoutWorker = "running"; }, terminate() { root.dataset.layoutWorker = "stopped"; } };
+    } });
+  });
+  const launch = tool.getByRole("button", { name: "Find a matching layout" });
+  const cancel = tool.getByRole("button", { name: "Cancel layout search" });
+  await launch.click();
+  await expect(page.locator("html")).toHaveAttribute("data-layout-worker", "running");
+  await cancel.click();
+  await expect(page.locator("html")).toHaveAttribute("data-layout-worker", "stopped");
+  await launch.click();
+  await expect(page.locator("html")).toHaveAttribute("data-layout-worker", "running");
+  await input.fill("2002");
+  await expect(page.locator("html")).toHaveAttribute("data-layout-worker", "stopped");
+  await expect(launch).toBeVisible();
+  await expect(tool.getByRole("button", { name: /Try this/ })).toHaveCount(0);
+});
+
 test("a homeowner can pin, adjust, replace and clear a roof setup", async ({ page }, testInfo) => {
   const savings = page.getByRole("tab", { name: "Savings", exact: true });
   const tool = page.getByRole("region", { name: "Compare two setups" });
