@@ -56,7 +56,7 @@ test("highlights invalid fields and clears corrected entries on mobile", async (
   const ownership = page.locator("#lead-owns-home-or-rents");
   await expect(name).toHaveAttribute("aria-invalid", "true");
   await expect(ownership).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByLabel("Phone (optional)")).toHaveAttribute("aria-invalid", "false");
+  await expect(page.getByLabel("Callback number")).toHaveCount(0);
   await expect(name).toHaveClass(/bg-rose-950/);
   await expect(ownership).toHaveClass(/bg-rose-950/);
   await expect(name).toHaveClass(/focus:border-rose/);
@@ -91,7 +91,6 @@ test("submits one mocked report request and preserves displayed report values", 
   await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
-  await page.getByLabel("Phone (optional)").fill(TEST_PHONE);
   await expect(page.getByLabel("Name")).toHaveValue("Test Homeowner");
   await expect(page.getByLabel("Email")).toHaveValue(TEST_EMAIL);
   const submit = page.getByRole("button", { name: "Send my full report" }).last();
@@ -100,6 +99,7 @@ test("submits one mocked report request and preserves displayed report values", 
   await expect(page).toHaveURL(/\/thank-you$/, { timeout: 15_000 });
   expect(leadRequests).toBe(1);
   expect(leadPayload).toBeDefined();
+  expect(leadPayload).toMatchObject({ phone: "", preferredContactMethod: "", bestTimeToContact: "", installerContactConsent: false });
   expect(leadPayload).not.toHaveProperty("referredBy");
   expect(leadPayload?.roofAnalysisProof).toEqual(expect.any(Object));
   expect(leadPayload?.signedRoofAnalysis).toEqual(expect.any(Object));
@@ -125,7 +125,6 @@ test("shows a clear recovery path when report email delivery fails", async ({
   await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
-  await page.getByLabel("Phone (optional)").fill(TEST_PHONE);
   await page.getByRole("button", { name: "Send my full report" }).last().click();
 
   await expect(page).toHaveURL(/\/thank-you$/, { timeout: 15_000 });
@@ -146,12 +145,14 @@ test("changing the report bill range preserves contact details", async ({ page }
 
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
-  await page.getByLabel("Phone (optional)").fill(TEST_PHONE);
+  await page.getByRole("checkbox", { name: /Optional installer follow-up/ }).check();
+  await page.getByLabel("Preferred contact method").selectOption("Phone");
+  await page.getByLabel("Callback number").fill(TEST_PHONE);
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
 
   await expect(page.getByLabel("Name")).toHaveValue("Test Homeowner");
   await expect(page.getByLabel("Email")).toHaveValue(TEST_EMAIL);
-  await expect(page.getByLabel("Phone (optional)")).toHaveValue(TEST_PHONE);
+  await expect(page.getByLabel("Callback number")).toHaveValue(TEST_PHONE);
 });
 
 test("keeps an in-flight bill out of normal submit until explicitly removed", async ({
@@ -181,7 +182,6 @@ test("keeps an in-flight bill out of normal submit until explicitly removed", as
   await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
-  await page.getByLabel("Phone (optional)").fill(TEST_PHONE);
 
   await page.locator("#utility-bill-upload").setInputFiles({
     name: "electric-bill.pdf",

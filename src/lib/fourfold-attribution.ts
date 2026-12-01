@@ -19,7 +19,7 @@ export type FourfoldConversionResult =
   | { status: "failed"; reason: string };
 
 /**
- * Send the completed preliminary-report conversion to Fourfold when explicitly
+ * Send the accepted consultation conversion to Fourfold when explicitly
  * configured. The payload matches Fourfold's `/api/conversions` contract and
  * contains only an opaque event ID, the occurred-at timestamp, and an optional
  * Fourfold-issued attribution key. Contact, property, and report values never
@@ -31,8 +31,11 @@ export type FourfoldConversionResult =
 export async function sendFourfoldConversion(
   input: FourfoldConversionInput
 ): Promise<FourfoldConversionResult> {
-  const endpoint = process.env.FOURFOLD_ATTRIBUTION_ENDPOINT?.trim();
-  const secret = process.env.FOURFOLD_ATTRIBUTION_SECRET?.trim();
+  const endpoint = resolveFourfoldEndpoint();
+  const secret = (
+    process.env.FOURFOLD_TRACKING_BEARER ??
+    process.env.FOURFOLD_ATTRIBUTION_SECRET
+  )?.trim();
 
   if (!endpoint || !secret) {
     return { status: "disabled" };
@@ -54,12 +57,8 @@ export async function sendFourfoldConversion(
     return { status: "failed", reason: "invalid_secret" };
   }
 
-  let parsedEndpoint: URL;
-  try {
-    parsedEndpoint = new URL(endpoint);
-  } catch {
-    return { status: "failed", reason: "invalid_endpoint" };
-  }
+  const parsedEndpoint = endpoint;
+  if (!parsedEndpoint) return { status: "failed", reason: "invalid_endpoint" };
 
   // Production calls must use TLS. HTTP is allowed only for local endpoint
   // tests so a developer never has to weaken the production guard.
@@ -103,6 +102,31 @@ export async function sendFourfoldConversion(
       status: "failed",
       reason: error instanceof Error ? error.name : "request_error",
     };
+  }
+}
+
+function resolveFourfoldEndpoint() {
+  const origin = process.env.FOURFOLD_ORIGIN?.trim();
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash) {
+        return null;
+      }
+      parsed.pathname = `${parsed.pathname.replace(/\/$/, "")}/api/conversions`;
+      parsed.search = "";
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  const legacyEndpoint = process.env.FOURFOLD_ATTRIBUTION_ENDPOINT?.trim();
+  if (!legacyEndpoint) return null;
+  try {
+    return new URL(legacyEndpoint);
+  } catch {
+    return null;
   }
 }
 

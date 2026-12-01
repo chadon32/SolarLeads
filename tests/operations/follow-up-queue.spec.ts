@@ -5,10 +5,12 @@ test("attention shortcut, queue filters and CSV all use the same saved follow-up
   await page.goto("/dashboard");
   await page.locator('input[type="password"]').fill("dashboard-workspace-local-qa");
   await page.getByRole("button", { name: "Start secure session" }).click();
-  const writes: string[] = [];
-  page.on("request", req => { if (req.method() === "POST") writes.push(req.url()); });
   const shortcut = page.getByRole("button", { name: /Follow-ups needing attention/ });
   await expect(shortcut).toBeVisible();
+  const writes: string[] = [];
+  page.on("request", req => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method())) writes.push(req.url());
+  });
   const attentionCount = Number(await shortcut.locator(".crm-priority-count").innerText());
   expect(attentionCount).toBeGreaterThan(0);
   await shortcut.click();

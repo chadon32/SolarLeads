@@ -6,7 +6,7 @@ import {
   monitorUnexpectedErrors,
 } from "../helpers/network";
 import { leadSuccess } from "../fixtures/mock-api-responses";
-import { TEST_ADDRESS, TEST_EMAIL, TEST_PHONE } from "../fixtures/test-data";
+import { TEST_ADDRESS, TEST_EMAIL } from "../fixtures/test-data";
 import { HomeEstimatePage } from "./pages/home-estimate-page";
 
 const evidenceRoot = path.join(
@@ -45,7 +45,7 @@ async function fillRequiredReportFields(page: Page) {
   await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Synthetic Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
-  await page.getByLabel("Phone (optional)").fill(TEST_PHONE);
+  await expect(page.getByLabel("Callback number")).toHaveCount(0);
 }
 
 async function exercisePersona(page: Page, persona: Persona, viewportLabel: string) {

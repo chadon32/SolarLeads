@@ -32,6 +32,7 @@ import {
   verifyDashboardSessionCookie,
 } from "@/lib/dashboard-auth";
 import { formatName } from "@/lib/name-format";
+import { readInstallerBrief } from "@/lib/installer-brief";
 import { readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { buildReportPdfPath } from "@/lib/report-access";
@@ -89,6 +90,11 @@ type DashboardLead = {
   quote_requested?: boolean | null;
   installer_contact_consent?: boolean | null;
   preferred_contact_method?: string | null;
+  best_time_to_contact?: string | null;
+  owns_home?: string | null;
+  solar_timeline?: string | null;
+  quote_notes?: string | null;
+  next_follow_up_at?: string | null;
   solar_suitability_score?: number | null;
   twenty_year_savings?: number | null;
   utility_bill_file_path?: string | null;
@@ -302,7 +308,9 @@ export default async function DashboardPage({
 
     return {
       id: lead.id,
-      contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method),
+      contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
+      installerBrief: readInstallerBrief(lead),
+      nextFollowUpAt: lead.next_follow_up_at,
       name: formatName(lead.name),
       email: lead.email,
       phone: lead.phone ?? "",

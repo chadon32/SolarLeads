@@ -13,6 +13,11 @@ function withFourfoldEnvironment<T>(
 ) {
   const previousEndpoint = process.env.FOURFOLD_ATTRIBUTION_ENDPOINT;
   const previousSecret = process.env.FOURFOLD_ATTRIBUTION_SECRET;
+  const previousOrigin = process.env.FOURFOLD_ORIGIN;
+  const previousBearer = process.env.FOURFOLD_TRACKING_BEARER;
+
+  delete process.env.FOURFOLD_ORIGIN;
+  delete process.env.FOURFOLD_TRACKING_BEARER;
 
   if (endpoint === undefined) delete process.env.FOURFOLD_ATTRIBUTION_ENDPOINT;
   else process.env.FOURFOLD_ATTRIBUTION_ENDPOINT = endpoint;
@@ -24,6 +29,10 @@ function withFourfoldEnvironment<T>(
     else process.env.FOURFOLD_ATTRIBUTION_ENDPOINT = previousEndpoint;
     if (previousSecret === undefined) delete process.env.FOURFOLD_ATTRIBUTION_SECRET;
     else process.env.FOURFOLD_ATTRIBUTION_SECRET = previousSecret;
+    if (previousOrigin === undefined) delete process.env.FOURFOLD_ORIGIN;
+    else process.env.FOURFOLD_ORIGIN = previousOrigin;
+    if (previousBearer === undefined) delete process.env.FOURFOLD_TRACKING_BEARER;
+    else process.env.FOURFOLD_TRACKING_BEARER = previousBearer;
   });
 }
 
@@ -152,6 +161,17 @@ test("Fourfold deterministic attribution keys are canonicalized and scoped", () 
   );
   assert.equal(normalizeFourfoldAttributionKey("carpartsradar-threads-post-1"), null);
   assert.equal(normalizeFourfoldAttributionKey("solar savings"), null);
+});
+
+test("Fourfold account bio keys use a separate opaque namespace", () => {
+  assert.equal(
+    normalizeFourfoldAttributionKey("BIO-SOLARAI-X-0123456789ABCDEF"),
+    "bio-solarai-x-0123456789abcdef",
+  );
+  assert.equal(
+    normalizeFourfoldAttributionKey("bio-solarai-youtube-0123456789abcdef"),
+    null,
+  );
 });
 
 test("Fourfold requests reject redirects", async () => {

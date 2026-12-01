@@ -28,6 +28,8 @@ import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import { compareLeadPeriods } from "@/lib/lead-period-comparison";
 import { formatName } from "@/lib/name-format";
+import type { InstallerBrief } from "@/lib/installer-brief";
+import { ReminderAgenda, ReminderEditor } from "./dashboard-reminders";
 import {
   LEAD_SCORE_EXPLANATION,
   type LeadScoreLabel,
@@ -39,7 +41,7 @@ import {
   type DashboardRecordDataQuality,
 } from "@/lib/dashboard-data";
 import { getShortPanelBrand } from "@/lib/solarPanels";
-import { CONTACT_REQUEST_LABELS, type ContactRequest } from "@/lib/dashboard-contact";
+import { CONTACT_REQUEST_LABELS, installerContactAction, type ContactRequest } from "@/lib/dashboard-contact";
 import { followUpExportRows, groupFollowUpQueue, type QueueFilter } from "@/lib/dashboard-follow-up-queue";
 import {
   LEAD_STATUS_OPTIONS,
@@ -51,7 +53,9 @@ export type DashboardLeadStatus = LeadStatus;
 
 export type DashboardCrmLead = {
   id: string;
-  contact: { request: ContactRequest; preferredMethod: string | null };
+  contact: { request: ContactRequest; preferredMethod: string | null; callbackTime?: string | null };
+  installerBrief?: InstallerBrief | null;
+  nextFollowUpAt?: string | null;
   name: string;
   email: string;
   phone: string;
@@ -346,7 +350,7 @@ export function DashboardCrm({
   const showSelectedLead = () => {
     window.requestAnimationFrame(() => {
       const detail = document.getElementById("crm-selected-lead");
-      detail?.scrollIntoView({ block: "start" });
+      detail?.scrollIntoView({ block: "start", behavior: "instant" });
       detail?.focus({ preventScroll: true });
     });
   };
@@ -704,6 +708,7 @@ export function DashboardCrm({
         "created_at",
         "installer_contact_request",
         "preferred_installer_contact_method",
+        "preferred_callback_time",
       ],
       ...(activeView === "pipeline" ? filteredLeads : scopedLeads).map(
         (lead) => [
@@ -750,6 +755,7 @@ export function DashboardCrm({
           lead.createdAt,
           CONTACT_REQUEST_LABELS[lead.contact.request],
           lead.contact.preferredMethod ?? "",
+          lead.contact.callbackTime ?? "",
         ],
       ),
     ];
@@ -843,6 +849,11 @@ export function DashboardCrm({
         )} />
       ) : null}
       {activeView === "follow-ups" ? (
+        <div className="crm-view-content">
+        <ReminderAgenda leads={leadItems} asOf={asOf} onOpen={id => {
+          if (!scopedLeadIds.has(id)) setPeriod("all");
+          openLead(id);
+        }} />
         <DashboardFollowUps
           leads={scopedLeads}
           queue={queue}
@@ -853,6 +864,7 @@ export function DashboardCrm({
           onSelect={openLead}
           onSend={(followUp) => void handleSendFollowUpNow(followUp)}
         />
+        </div>
       ) : null}
       {activeView === "pipeline" ? (
         <div className="crm-view-content">
@@ -1033,6 +1045,8 @@ export function DashboardCrm({
                 <LeadDetailPanel
                   followUps={followUpsForSelected}
                   lead={selectedLead}
+                  onReminderSaved={(id, at, updatedAt) => setLeadItems(items =>
+                    items.map(item => item.id === id ? { ...item, nextFollowUpAt: at, updatedAt } : item))}
                   onDownloadPdf={() => handlePdfDownload(selectedLead)}
                   onDeleteLead={() => void handleDeleteLead(selectedLead)}
                   onStatusChange={(nextStatus) =>
@@ -1189,14 +1203,7 @@ function LeadTable({
                 >
                   Open
                 </a>
-                {lead.email ? (
-                  <a
-                    href={`mailto:${lead.email}`}
-                    className="inline-flex min-h-10 items-center rounded-full border border-white/10 bg-white/[0.055] px-3.5 py-2 text-xs font-semibold text-white/78 transition hover:bg-white/[0.1] hover:text-white"
-                  >
-                    Email
-                  </a>
-                ) : null}
+                <InstallerContactLink lead={lead} />
                 <button
                   type="button"
                   aria-label={`Delete ${formatName(lead.name) || "this lead"}`}
@@ -1227,6 +1234,11 @@ function TableMetric({ label, value }: { label: string; value: string }) {
       <p className="text-sm font-semibold text-white">{value}</p>
     </div>
   );
+}
+
+function InstallerContactLink({ lead }: { lead: DashboardCrmLead }) {
+  const action = installerContactAction(lead);
+  return action ? <a href={action.href} className="inline-flex min-h-11 items-center rounded-full border border-ridge px-3 text-sm font-semibold text-ink hover:border-sky-200">{action.label}</a> : null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1311,20 +1323,14 @@ function LeadPipelineCard({
             PDF
           </button>
         )}
-        {lead.email ? (
-          <a
-            href={`mailto:${lead.email}`}
-            className="rounded-full border border-white/10 bg-white/[0.055] px-2.5 py-1.5 text-xs font-semibold text-white/78 transition hover:bg-white/[0.1] hover:text-white"
-          >
-            Email
-          </a>
-        ) : null}
+        <InstallerContactLink lead={lead} />
       </div>
     </article>
   );
 }
 
 function LeadDetailPanel({
+  onReminderSaved,
   followUps,
   lead,
   isDeleting,
@@ -1337,6 +1343,7 @@ function LeadDetailPanel({
   pdfUnavailable,
   utilityBillUnavailable,
 }: {
+  onReminderSaved: (id: string, at: string | null, updatedAt: string) => void;
   followUps: DashboardCrmFollowUp[];
   lead: DashboardCrmLead;
   isDeleting: boolean;
@@ -1416,6 +1423,31 @@ function LeadDetailPanel({
         </p>
       </div>
 
+      {lead.contact.request === "requested" && <section aria-label="Installer follow-up request" className="mt-5 rounded-card border border-ridge bg-night/50 p-4">
+        <h3 className="text-base font-semibold text-ink">Installer follow-up requested</h3>
+        {lead.installerBrief && (
+          <div className="my-3 space-y-2 border-l-2 border-sky-200/40 pl-3" role="group" aria-label="Conversation brief">
+            {(lead.installerBrief.timeline || lead.installerBrief.ownership) && (
+              <p className="text-sm text-ink-muted">
+                {[
+                  lead.installerBrief.timeline && `Solar timeline: ${lead.installerBrief.timeline}`,
+                  lead.installerBrief.ownership === "Own" ? "Owns the home" : lead.installerBrief.ownership === "Rent" ? "Rents the home" : null,
+                ].filter(Boolean).join(" / ")}
+              </p>
+            )}
+            {lead.installerBrief.question && (
+              <>
+                <p className="text-sm font-semibold text-ink">In their own words</p>
+                <blockquote className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{lead.installerBrief.question}</blockquote>
+              </>
+            )}
+          </div>
+        )}
+        {lead.contact.preferredMethod === "Phone" && <p className="my-2 text-sm text-ink-muted">Preferred callback time: {lead.contact.callbackTime ?? "Not recorded"}</p>}
+        {installerContactAction(lead) ? <InstallerContactLink lead={lead} /> :
+          <p className="mt-1 text-sm text-ink-muted">No usable contact details for the requested method.</p>}
+      </section>}
+      <ReminderEditor key={lead.id} lead={lead} onSaved={onReminderSaved} />
       <div className="mt-5 grid gap-3 text-sm md:grid-cols-2">
         <DetailRow label="Email" value={lead.email} />
         <DetailRow label="Phone" value={lead.phone} />

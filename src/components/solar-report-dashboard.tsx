@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
+import { trackEvent } from "@/lib/analytics";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -15,6 +16,7 @@ import { InstallerVisitAgenda, type VisitCalendarDraft, type VisitTopicId } from
 import { EMPTY_VISIT } from "@/lib/site-visit-calendar";
 import { billOptionsIncluding } from "@/lib/monthly-bill-options";
 import { BillAverageCalculator } from "@/components/bill-average-calculator";
+import { AnnualUsageMatch, type UsageMatchDraft } from "@/components/annual-usage-match";
 import { BatteryRuntimePlanner } from "@/components/battery-runtime-planner";
 import { DEFAULT_BACKUP_SCENARIO, estimateBatteryRuntime, runtimeLabel, type BackupScenario } from "@/lib/battery-runtime";
 import {
@@ -64,6 +66,7 @@ type SolarReportDashboardProps = {
   address: string;
   analysis: RoofAnalysis;
   activePanelCount?: number;
+  onPanelCountChange?: (count: number) => void;
   monthlyBill?: number;
   onSelectedInverterTypeChange?: (inverterType: InverterType) => void;
   onSelectedPanelIdChange?: (panelId: string) => void;
@@ -116,6 +119,7 @@ const financingCopy: Record<FinancingMode, string> = {
 export function SolarReportDashboard({
   activeTab: externalActiveTab,
   activePanelCount,
+  onPanelCountChange,
   address,
   analysis,
   monthlyBill: externalMonthlyBill = 200,
@@ -139,6 +143,7 @@ export function SolarReportDashboard({
   const [cashQuote, setCashQuote] = useState<CashQuoteDraft>({ price: "", size: "" });
   const [secondCashQuote, setSecondCashQuote] = useState<CashQuoteDraft | null>(null);
   const [backupScenario, setBackupScenario] = useState(DEFAULT_BACKUP_SCENARIO);
+  const [usageMatch, setUsageMatch] = useState<UsageMatchDraft>({ usage: "" });
   const [visitTopics, setVisitTopics] = useState<VisitTopicId[]>([]);
   const [visitSchedule, setVisitSchedule] = useState<VisitCalendarDraft>(EMPTY_VISIT);
   const [selectedAdvisorQuestion, setSelectedAdvisorQuestion] = useState(0);
@@ -212,6 +217,7 @@ export function SolarReportDashboard({
   const openSendReport = () => {
     setActiveTab("send");
     window.requestAnimationFrame(() => {
+      document.getElementById("report-tab-send")?.focus({ preventScroll: true });
       document
         .getElementById("report-dashboard")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -256,6 +262,21 @@ export function SolarReportDashboard({
         aria-labelledby={`report-tab-${activeTab}`}
         className="mt-4"
       >
+          {sendReportContent && (activeTab === "savings" || activeTab === "financing") && (
+            <aside aria-label="Installer review" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3">
+              <div>
+                <p className="font-semibold text-ink">Want an installer to check these numbers?</p>
+                <p className="text-sm leading-6 text-ink-muted">Get your report and choose whether an installer may contact you.</p>
+              </div>
+              <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-sky-200/40 px-4 text-sm font-semibold text-ink hover:border-sky-200"
+                onClick={() => {
+                  openSendReport();
+                  try {
+                    trackEvent("installer_review_cta_opened", { placement: activeTab });
+                  } catch { /* The form remains usable when analytics is unavailable. */ }
+                }}>See report and contact options</button>
+            </aside>
+          )}
           {activeTab === "overview" ? (
             <ReportOverviewTab
               analysis={analysis}
@@ -299,6 +320,9 @@ export function SolarReportDashboard({
               onMonthlyBillChange={onMonthlyBillChange}
               values={values}
             >
+              <AnnualUsageMatch analysis={analysis} panel={selectedPanel} currentCount={values.panelCount}
+                currentDc={values.annualKwh} maxCount={values.maxPanelCount} draft={usageMatch} onDraft={setUsageMatch}
+                onApply={onPanelCountChange} />
               <ScenarioComparison
                 baseline={baseline}
                 onPin={setBaseline}

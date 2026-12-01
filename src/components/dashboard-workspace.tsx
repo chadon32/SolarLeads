@@ -25,6 +25,7 @@ import type {
 } from "@/lib/dashboard-analytics";
 import { formatName } from "@/lib/name-format";
 import { DashboardPeriodComparison } from "@/components/dashboard-period-comparison";
+import { DashboardFirstResponse } from "@/components/dashboard-first-response";
 import type { LeadPeriodComparison } from "@/lib/lead-period-comparison";
 import { CONTACT_REQUEST_LABELS, type ContactRequest } from "@/lib/dashboard-contact";
 import { QUEUE_LABELS, type QueueFilter } from "@/lib/dashboard-follow-up-queue";
@@ -489,6 +490,7 @@ export function DashboardOverview({
   return (
     <div className="crm-view-content">
       <DashboardMetrics analytics={analytics} />
+      <DashboardFirstResponse leads={leads} onSelect={onSelect} />
       <div className="crm-overview-grid">
         <SubmissionChart analytics={analytics} />
         <PipelineSnapshot analytics={analytics} onStage={onStage} />

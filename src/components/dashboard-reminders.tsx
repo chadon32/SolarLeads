@@ -1,0 +1,82 @@
+"use client";
+
+import { useState } from "react";
+import type { DashboardCrmLead } from "./dashboard-crm";
+import { eligibleForReminder, fromPhoenixInput, reminderAgenda, reminderLabel, toPhoenixInput } from "@/lib/lead-reminder";
+import { formatName } from "@/lib/name-format";
+
+export function ReminderAgenda({ leads, asOf, onOpen }: {
+  leads: DashboardCrmLead[]; asOf: string; onOpen: (id: string) => void;
+}) {
+  const items = reminderAgenda(leads, asOf);
+  const available = !leads.length || leads.some(lead => lead.nextFollowUpAt !== undefined);
+  const row = ({ lead, at, group }: (typeof items)[number]) => (
+    <li key={lead.id} className="border-t border-ridge">
+      <button type="button" className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 py-3 text-left" onClick={() => onOpen(lead.id)}>
+        <strong className="text-sm text-ink">{formatName(lead.name) || "Homeowner"}</strong>
+        <span className="text-sm text-ink-muted">{group} · <time dateTime={at}>{reminderLabel(at)}</time></span>
+      </button>
+    </li>
+  );
+  return <section className="crm-panel" aria-labelledby="manual-reminder-heading">
+    <div className="crm-panel-heading"><div>
+      <h2 id="manual-reminder-heading">Follow-up reminders</h2>
+      <p>Your work list across all loaded open, opted-in leads, regardless of submission period. Times are in Phoenix, as of the last refresh. No messages are sent.</p>
+    </div></div>
+    {!available ? <p>Reminder dates are unavailable for these records.</p> : !items.length ? <p>No reminders scheduled. Open an eligible lead to set one.</p> : <>
+      <ul>{items.slice(0, 5).map(row)}</ul>
+      {items.length > 5 && <details className="crm-chart-data"><summary>View {items.length - 5} more</summary><ul>{items.slice(5).map(row)}</ul></details>}
+    </>}
+  </section>;
+}
+
+export function ReminderEditor({ lead, onSaved }: {
+  lead: DashboardCrmLead; onSaved: (id: string, at: string | null, updatedAt: string) => void;
+}) {
+  const [draft, setDraft] = useState(() => toPhoenixInput(lead.nextFollowUpAt));
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  if (!eligibleForReminder(lead)) return null;
+  const saved = lead.nextFollowUpAt;
+  async function save(clear: boolean) {
+    if (busy || saved === undefined) return;
+    const at = clear ? null : fromPhoenixInput(draft);
+    setNotice("");
+    setError("");
+    if (!clear && (!at || Date.parse(at) <= Date.now())) {
+      setError("Choose a future date and time in Phoenix.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/leads/reminder", {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ leadId: lead.id, expected: saved, at }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Could not save the reminder.");
+      onSaved(lead.id, result.at, result.updatedAt);
+      setDraft(toPhoenixInput(result.at));
+      setNotice(clear ? "Reminder cleared." : "Reminder saved.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not confirm the save. Refresh the dashboard to check.");
+    } finally { setBusy(false); }
+  }
+  return <section aria-labelledby="lead-reminder-heading" className="mt-5 rounded-card border border-ridge p-4">
+    <h3 id="lead-reminder-heading" className="text-base font-semibold text-ink">Next follow-up reminder</h3>
+    <p className="mt-1 text-sm text-ink-muted">For your team only. This does not book an appointment, send a message, or change the lead stage.</p>
+    {saved === undefined ? <p className="mt-2 text-sm">Reminder storage is unavailable for this record.</p> : <>
+      <p className="my-3 text-sm">{saved ? "Scheduled: " + reminderLabel(saved) + " (Phoenix)" : "No reminder scheduled."}</p>
+      <label htmlFor="lead-reminder-time" className="block text-sm font-semibold">Reminder time (Phoenix)</label>
+      <input id="lead-reminder-time" type="datetime-local" className="mt-1 min-h-11 max-w-full rounded-card border border-ridge bg-night px-3 text-ink"
+        value={draft} disabled={busy} onChange={e => { setDraft(e.target.value); setError(""); setNotice(""); }} />
+      <div className="my-2 flex flex-wrap gap-2">
+        <button className="crm-button crm-button-secondary" type="button" disabled={busy || draft === toPhoenixInput(saved)} onClick={() => void save(false)}>Save reminder</button>
+        {saved && <button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={() => void save(true)}>Clear reminder</button>}
+      </div>
+      <p role="status" className="text-sm text-ink-muted">{busy ? "Saving reminder…" : notice}</p>
+      {error && <p role="alert" className="text-sm text-amber-100">{error}</p>}
+    </>}
+  </section>;
+}
