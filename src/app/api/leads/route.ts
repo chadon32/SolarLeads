@@ -276,7 +276,6 @@ export async function POST(request: Request) {
 
     const name = formatName(body.name);
     const email = normalizeEmail(body.email);
-    const phone = normalizePhone(body.phone);
     const address = body.address?.trim();
     const normalizedAddress = normalizeAddress(address);
     const quoteRequested = body.installerContactConsent === true;
@@ -284,11 +283,14 @@ export async function POST(request: Request) {
     const preferredContactMethod = quoteRequested
       ? toNullableText(body.preferredContactMethod)
       : null;
+    const phone = preferredContactMethod === "Phone" ? normalizePhone(body.phone) : null;
     const bestTimeToContact =
       quoteRequested && preferredContactMethod === "Phone"
         ? toNullableText(body.bestTimeToContact)
         : null;
-    const quoteNotes = toNullableText(body.notes);
+    const quoteNotes = quoteRequested ? toNullableText(body.notes) : null;
+    const ownsHome = quoteRequested ? toNullableText(body.ownsHome) : null;
+    const solarTimeline = quoteRequested ? toNullableText(body.solarTimeline) : null;
     const selectedPanel = resolveTrustedPanel(body);
     const selectedInverter = resolveTrustedInverter(body.selectedInverterType);
     const selectedBattery = resolveTrustedBattery(body);
@@ -396,7 +398,7 @@ export async function POST(request: Request) {
       electricBillRange: body.electricBillRange,
       monthlyBill,
       name,
-      ownsHome: body.ownsHome,
+      ownsHome,
       panelCount,
       pdfDownloaded,
       pdfGenerated,
@@ -408,7 +410,7 @@ export async function POST(request: Request) {
       selectedPanelModel: selectedPanel.model,
       selectedPanelWatts: selectedPanel.watts,
       solarSuitabilityScore: trustedSuitabilityScore,
-      solarTimeline: body.solarTimeline,
+      solarTimeline,
       systemSizeKw: leadNumbers.systemSizeKw,
       twentyYearSavings,
       utilityBillUploaded,
@@ -548,7 +550,7 @@ export async function POST(request: Request) {
       pdf_downloaded: pdfDownloaded,
       pdf_generated: pdfGenerated,
       preferred_contact_method: preferredContactMethod,
-      owns_home: toNullableText(body.ownsHome),
+      owns_home: ownsHome,
       quote_notes: quoteNotes,
       quote_requested: quoteRequested,
       quote_requested_at: quoteRequested ? new Date().toISOString() : null,
@@ -561,7 +563,7 @@ export async function POST(request: Request) {
       report_snapshot: reportSnapshot,
       report_pdf_url: null,
       solar_suitability_score: trustedSuitabilityScore,
-      solar_timeline: toNullableText(body.solarTimeline),
+      solar_timeline: solarTimeline,
       twenty_year_savings: twentyYearSavings,
       utility_bill_file_path: null,
       utility_bill_uploaded: utilityBillUploaded,
@@ -725,7 +727,7 @@ export async function POST(request: Request) {
           phone: safePhone,
           preferredContactMethod,
           reportUrl,
-          solarTimeline: toNullableText(body.solarTimeline),
+          solarTimeline,
           systemSizeKw: leadNumbers.systemSizeKw,
         })
       : buildSkippedNotificationSummary("notification_rate_limited");

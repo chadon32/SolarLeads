@@ -41,8 +41,6 @@ test("private receipt, clipboard recovery and a neighbor's report submission use
   await home.openReportForm();
   await recipient.getByLabel("Name", { exact: true }).fill("QA Neighbor");
   await recipient.getByLabel("Email", { exact: true }).fill(TEST_EMAIL);
-  await recipient.getByLabel("Owns home or rents").selectOption("Own");
-  await recipient.getByLabel("Solar timeline").selectOption("Just researching");
   await recipient.getByLabel("Average monthly electric bill").selectOption({ index: 2 });
   const request = recipient.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/leads");
   await recipient.getByRole("tabpanel", { name: "Send Report" }).getByRole("button", { name: "Send my full report" }).click();

@@ -333,11 +333,11 @@ export function LeadCaptureForm({
         "This address no longer matches the completed roof analysis. Re-run the estimate for the updated address.";
     }
 
-    if (!values.ownsHome.trim()) {
+    if (values.installerContactConsent && !values.ownsHome.trim()) {
       nextErrors.ownsHome = "Choose whether you own or rent.";
     }
 
-    if (!values.solarTimeline.trim()) {
+    if (values.installerContactConsent && !values.solarTimeline.trim()) {
       nextErrors.solarTimeline = "Choose your solar timeline.";
     }
 
@@ -594,11 +594,13 @@ export function LeadCaptureForm({
           address: values.address.trim(),
           electricBillRange: values.electricBillRange,
           monthlyBill,
-          ownsHome: values.ownsHome,
           preferredContactMethod: values.preferredContactMethod,
-          solarTimeline: values.solarTimeline,
           bestTimeToContact: values.bestTimeToContact,
-          notes: buildLeadNotes(values),
+          ...(values.installerContactConsent && {
+            ownsHome: values.ownsHome,
+            solarTimeline: values.solarTimeline,
+            notes: buildLeadNotes(values),
+          }),
           installerContactConsent: values.installerContactConsent,
           quoteRequested: values.installerContactConsent,
           panelCount: metrics.panelCount,
@@ -840,27 +842,13 @@ export function LeadCaptureForm({
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <SelectField
-              label="Owns home or rents"
-              required
-              value={values.ownsHome}
-              onChange={(value) => updateField("ownsHome", value)}
-              options={HOME_OWNERSHIP_OPTIONS}
-              error={errors.ownsHome}
-            />
-            <SelectField
-              label="Solar timeline"
-              required
-              value={values.solarTimeline}
-              onChange={(value) => updateField("solarTimeline", value)}
-              options={SOLAR_TIMELINE_OPTIONS}
-              error={errors.solarTimeline}
-            />
             <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3 sm:col-span-2">
               <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-200"
                 checked={values.installerContactConsent} onChange={event => {
                   updateField("installerContactConsent", event.target.checked);
                   if (!event.target.checked) {
+                    updateField("ownsHome", "");
+                    updateField("solarTimeline", "");
                     updateField("preferredContactMethod", "");
                     updateField("bestTimeToContact", "");
                     updateField("phone", "");
@@ -873,9 +861,26 @@ export function LeadCaptureForm({
               </span>
             </label>
             {values.installerContactConsent ? (
+              <>
+              <SelectField
+                label="Owns home or rents"
+                required
+                value={values.ownsHome}
+                onChange={(value) => updateField("ownsHome", value)}
+                options={HOME_OWNERSHIP_OPTIONS}
+                error={errors.ownsHome}
+              />
+              <SelectField
+                label="Solar timeline"
+                required
+                value={values.solarTimeline}
+                onChange={(value) => updateField("solarTimeline", value)}
+                options={SOLAR_TIMELINE_OPTIONS}
+                error={errors.solarTimeline}
+              />
               <SelectField
                 label="Preferred contact method"
-              required
+                required
                 value={values.preferredContactMethod}
                 onChange={(value) => {
                   updateField("preferredContactMethod", value);
@@ -887,6 +892,7 @@ export function LeadCaptureForm({
                 options={CONTACT_METHOD_OPTIONS}
                 error={errors.preferredContactMethod}
               />
+              </>
             ) : null}
             {values.installerContactConsent &&
             values.preferredContactMethod === "Phone" ? (

@@ -1,5 +1,7 @@
 # Measuring the installer handoff
 
+After a completed estimate, a homeowner can request just the PDF by adding their name and email. The analyzed address and electric bill range are prefilled and remain visible. Home ownership, purchase timeline and installer notes appear only when follow-up is requested. Turning follow-up off clears those answers. The API also discards them without explicit consent and only retains a callback number for phone follow-up.
+
 The Savings and Financing shortcuts open the existing report form. Neither checks the contact box nor submits a request. Report-only and email follow-up do not require a phone number. For a callback, the homeowner supplies a number and chooses a time. A callback preference is not an appointment.
 
 In Dashboard > Lead pipeline, filter Installer contact to Installer contact requested. Open the lead and use its chosen channel. Draft email opens the mail application; Call homeowner opens the dialer. Neither marks the lead contacted. Update the stage after the actual interaction. The preferred callback time also appears in the lead CSV. Unknown or report-only preferences do not get outreach shortcuts.

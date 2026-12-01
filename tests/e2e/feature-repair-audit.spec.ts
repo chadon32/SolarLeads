@@ -41,8 +41,6 @@ async function assertNoPageOverflow(page: Page) {
 
 async function fillRequiredReportFields(page: Page) {
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Synthetic Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
   await expect(page.getByLabel("Callback number")).toHaveCount(0);
