@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { HomeClient } from "@/components/home-client";
 import { APP_NAME } from "@/lib/brand";
+import { MAX_MONTHLY_BILL } from "@/lib/bill-average";
 import { getBatteryById } from "@/lib/batteries";
 import {
   getPanelById,
@@ -34,7 +35,7 @@ export default async function EstimatePage({ searchParams }: EstimatePageProps) 
   const params = await searchParams;
   const initialAddress = params?.address?.trim() ?? "";
   const nativeApp = params?.app === "ios";
-  const initialMonthlyBill = parseBoundedInteger(params?.bill, 1, 5_000) ?? 200;
+  const initialMonthlyBill = parseBoundedInteger(params?.bill, 1, MAX_MONTHLY_BILL) ?? 200;
   const initialPanelCount = parseBoundedInteger(params?.panels, 0, 500) ?? 0;
   const initialLatitude = parseCoordinate(params?.lat, -90, 90);
   const initialLongitude = parseCoordinate(params?.lng, -180, 180);

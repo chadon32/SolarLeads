@@ -1,4 +1,5 @@
 import { formatName } from "@/lib/name-format";
+import { readWholeMonthlyBill } from "@/lib/bill-average";
 
 type ReviewValues = {
   name: string; email: string; address: string; monthlyBill: string;
@@ -36,10 +37,10 @@ function ReviewRow({ title, value, edit, target }: { title: string; value: strin
   );
 }
 
-export function ReportRequestReview({ values: v, billStatus, attached, filename }: {
-  values: ReviewValues; billStatus: BillStatus; attached: boolean; filename?: string;
+export function ReportRequestReview({ values: v, exactBill, billStatus, attached, filename }: {
+  values: ReviewValues; exactBill: boolean; billStatus: BillStatus; attached: boolean; filename?: string;
 }) {
-  const amount = Number(v.monthlyBill);
+  const amount = readWholeMonthlyBill(v.monthlyBill);
   const email = v.email.trim();
   const followUp = !v.installerContactConsent ? "Report only. No installer follow-up requested."
     : v.preferredContactMethod === "Phone" ? ["Phone", v.phone || "No number entered", v.bestTimeToContact || "No callback time selected"].join(" / ")
@@ -55,7 +56,7 @@ export function ReportRequestReview({ values: v, billStatus, attached, filename 
         <ReviewRow title="Prepared for" value={formatName(v.name) || "No name entered"} edit="recipient name" target="lead-name" />
         <ReviewRow title="Report goes to" value={email || "No email entered"} edit="delivery email" target="lead-email" />
         <ReviewRow title="Property" value={v.address.trim() || "No address entered"} edit="property address" target="lead-address" />
-        <ReviewRow title="Bill used for this estimate" value={Number.isFinite(amount) && amount > 0 ? "$" + amount.toLocaleString("en-US") + " per month" : "No bill amount entered"} edit="monthly bill range" target="lead-average-monthly-electric-bill" />
+        <ReviewRow title="Bill used for this estimate" value={amount !== null ? "$" + amount.toLocaleString("en-US") + " per month" : "No valid bill amount entered"} edit={exactBill ? "exact bill amount" : "monthly bill range"} target={exactBill ? "lead-exact-monthly-amount" : "lead-average-monthly-electric-bill"} />
         <ReviewRow title="Bill attachment" value={attachmentSummary(billStatus, attached, filename)} edit="bill attachment" target="utility-bill-upload" />
         <ReviewRow title="Installer contact" value={followUp} edit="installer follow-up" target={v.installerContactConsent ? "lead-preferred-contact-method" : "lead-installer-consent"} />
         {v.installerContactConsent && <>

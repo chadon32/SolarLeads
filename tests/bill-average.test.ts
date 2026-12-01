@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateBillAverage } from "../src/lib/bill-average";
+import { calculateBillAverage, readWholeMonthlyBill } from "../src/lib/bill-average";
+
+test("exact report bills accept formatted whole dollars without rounding or clamping", () => {
+  for (const [input, expected] of [["$3,027.00", 3027], ["1", 1], [" 5000 ", 5000]] as const)
+    assert.equal(readWholeMonthlyBill(input), expected);
+  for (const input of ["", "0", "5001", "2.50", "3,02", "-1", "1e3", "Infinity"])
+    assert.equal(readWholeMonthlyBill(input), null, input);
+});
 
 test("a full-year total uses 12 months and rounds once, accepting common statement formatting", () => {
   assert.deepEqual(calculateBillAverage({ annualTotal: "  $2,465.99 " }), {

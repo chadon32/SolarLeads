@@ -97,7 +97,8 @@ export function ThankYouClient() {
     return {
       ...source,
       address: formatDisplayAddress(source.address),
-      annualSavings: safeNumber(source.annualSavings),
+      annualSavings: typeof payload?.annualSavings === "number" && Number.isFinite(payload.annualSavings) && payload.annualSavings >= 0
+        ? payload.annualSavings : null,
       firstName: source.firstName?.trim() || "there",
       panelCount: Math.max(0, Math.round(safeNumber(source.panelCount))),
       panelBrand: source.panelBrand || "",
@@ -207,7 +208,7 @@ export function ThankYouClient() {
                 />
                 <SummaryMetric
                   label="Annual savings"
-                  value={hasStoredPayload && summary.annualSavings > 0 ? formatMoney(summary.annualSavings) : "Not available"}
+                  value={summary.annualSavings !== null ? formatMoney(summary.annualSavings) : "Not available"}
                 />
                 <SummaryMetric
                   label="Panel count"
@@ -215,7 +216,7 @@ export function ThankYouClient() {
                 />
                 <SummaryMetric
                   label="Modeled payback"
-                  value={hasStoredPayload && summary.paybackYears > 0 ? `${summary.paybackYears.toFixed(1)} yrs` : "Not available"}
+                  value={summary.annualSavings === 0 ? "No modeled payback" : summary.paybackYears > 0 ? `${summary.paybackYears.toFixed(1)} yrs` : "Not available"}
                 />
                 <SummaryMetric
                   label="Quote request"

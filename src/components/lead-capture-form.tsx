@@ -9,6 +9,7 @@ import { FileCheck2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReceiptReportActions } from "@/components/receipt-report-actions";
 import { ReportRequestReview } from "@/components/report-request-review";
+import { MAX_MONTHLY_BILL, readWholeMonthlyBill } from "@/lib/bill-average";
 import { INSTALLER_NOTE_LIMIT, planQuestionInsert, questionsFor, type VisitTopicId } from "@/lib/site-visit-questions";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { forgetMatchingEstimate } from "@/lib/estimate-resume";
@@ -28,10 +29,7 @@ import {
   getBillRangeByMonthlyBill,
   getMonthlyBillFromRange,
 } from "@/lib/lead-form-values";
-import {
-  addressesMatch,
-  isReasonableMonthlyBill,
-} from "@/lib/lead-validation";
+import { addressesMatch } from "@/lib/lead-validation";
 import { formatName } from "@/lib/name-format";
 import {
   formatPhoneForDisplay,
@@ -148,6 +146,9 @@ const emptyValues: FormValues = {
 };
 
 const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+const exactBillChoice = "Enter an exact amount";
+const billChoices = [...ELECTRIC_BILL_RANGE_OPTIONS, exactBillChoice];
+const billInstruction = "Enter a whole-dollar amount from $1 to $" + MAX_MONTHLY_BILL.toLocaleString("en-US") + ".";
 const leadFieldIds: Partial<Record<keyof FormValues, string>> = {
   name: "lead-name",
   email: "lead-email",
@@ -182,7 +183,7 @@ function buildFingerprint(values: FormValues) {
     normalizePhoneNumber(values.phone),
     values.address.trim().toLowerCase(),
     values.electricBillRange.trim().toLowerCase(),
-    values.monthlyBill.trim(),
+    String(readWholeMonthlyBill(values.monthlyBill)),
     values.ownsHome.trim().toLowerCase(),
     values.solarTimeline.trim().toLowerCase(),
     values.preferredContactMethod.trim().toLowerCase(),
@@ -243,6 +244,8 @@ export function LeadCaptureForm({
   selectedBattery,
 }: LeadCaptureFormProps) {
   const router = useRouter();
+  const [exactBill, setExactBill] = useState(false);
+  const fieldId = (field: keyof FormValues) => field === "monthlyBill" && exactBill ? "lead-exact-monthly-amount" : leadFieldIds[field];
   const [values, setValues] = useState<FormValues>({
     ...emptyValues,
     address: formatDisplayAddress(initialAddress),
@@ -320,12 +323,11 @@ export function LeadCaptureForm({
       nextErrors.address = "Please enter a full service address.";
     }
 
-    const monthly = Number(values.monthlyBill);
-    if (!isReasonableMonthlyBill(monthly)) {
-      nextErrors.monthlyBill = "Enter your estimated monthly electric bill.";
+    if (readWholeMonthlyBill(values.monthlyBill) === null) {
+      nextErrors.monthlyBill = billInstruction;
     }
 
-    if (!values.electricBillRange.trim()) {
+    if (!exactBill && !values.electricBillRange.trim()) {
       nextErrors.electricBillRange = "Choose your average monthly electric bill.";
     }
 
@@ -526,7 +528,8 @@ export function LeadCaptureForm({
     if (status === "submitting") return;
     if (!validate()) return;
 
-    const monthlyBill = Number(values.monthlyBill);
+    const monthlyBill = readWholeMonthlyBill(values.monthlyBill);
+    if (monthlyBill === null) return;
     const phoneForStorage = normalizePhoneNumber(values.phone);
     const formattedName = formatName(values.name);
     const activeEstimate = analysis?.validSite
@@ -545,7 +548,7 @@ export function LeadCaptureForm({
     const totalFederalTaxCredit = activeEstimate?.taxCredit ?? 0;
     const totalNetSystemCost = activeEstimate?.netCostAfterCredit ?? 0;
 
-    if (!analysis?.validSite || !metrics || !metrics.annualSavings) {
+    if (!analysis?.validSite || !metrics || metrics.panelCount < 1 || !Number.isFinite(metrics.annualSavings) || metrics.annualSavings < 0) {
       setStatus("error");
       setMessage("Complete a valid Solar API roof analysis before generating the report.");
       return;
@@ -772,9 +775,9 @@ export function LeadCaptureForm({
                     <li key={field}>
                       <a
                         className="underline underline-offset-2 hover:text-ink"
-                        href={`#${leadFieldIds[field]}`}
+                        href={`#${fieldId(field)}`}
                         onClick={(event) => {
-                          const target = document.getElementById(leadFieldIds[field] ?? "");
+                          const target = document.getElementById(fieldId(field) ?? "");
                           if (!target) return;
                           event.preventDefault();
                           target.focus();
@@ -824,16 +827,27 @@ export function LeadCaptureForm({
             <SelectField
               label="Average monthly electric bill"
               required
-              value={values.electricBillRange}
+              value={exactBill ? exactBillChoice : values.electricBillRange}
               onChange={(value) => {
+                setExactBill(value === exactBillChoice);
+                if (value === exactBillChoice) return;
                 updateField("electricBillRange", value);
                 const nextMonthlyBill = getMonthlyBillFromRange(value);
                 updateField("monthlyBill", String(nextMonthlyBill));
               }}
-              options={ELECTRIC_BILL_RANGE_OPTIONS}
-              error={errors.electricBillRange || errors.monthlyBill}
-              helperText="Used to estimate the savings shown in your report."
+              options={billChoices}
+              error={errors.electricBillRange || (!exactBill ? errors.monthlyBill : undefined)}
+              helperText="Choose a range for a quick estimate, or enter the amount from your bill."
             />
+            {exactBill && (
+              <Field label="Exact monthly amount" required prefix="$" inputMode="numeric" placeholder="e.g. 211"
+                value={values.monthlyBill} error={errors.monthlyBill} helperText={billInstruction}
+                onChange={raw => {
+                  const amount = readWholeMonthlyBill(raw);
+                  updateField("monthlyBill", raw);
+                  updateField("electricBillRange", amount === null ? "" : getBillRangeByMonthlyBill(amount));
+                }} />
+            )}
             <div className="sm:col-span-2">
               <Field
                 label="Address"
@@ -933,6 +947,7 @@ export function LeadCaptureForm({
           />
           <ReportRequestReview
             values={values}
+            exactBill={exactBill}
             billStatus={utilityBill.status}
             attached={Boolean(utilityBill.uploadClaim)}
             filename={utilityBill.fileName}

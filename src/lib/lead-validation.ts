@@ -1,6 +1,7 @@
 import { normalizeAddress } from "@/lib/lead-normalization";
+import { MAX_MONTHLY_BILL } from "./bill-average";
 
-export const MAX_REASONABLE_MONTHLY_ELECTRIC_BILL = 2500;
+export const MAX_REASONABLE_MONTHLY_ELECTRIC_BILL = MAX_MONTHLY_BILL;
 
 export function isReasonableMonthlyBill(value: unknown) {
   const bill = Number(value);

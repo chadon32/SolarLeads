@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { TEST_ADDRESS, TEST_ROOF_ANALYSIS } from "./fixtures/test-data";
 import { buildSolarReportSnapshot } from "../src/lib/report-snapshot";
 import type { RoofAnalysis } from "../src/lib/roof-analysis";
 
 const leadId = "e7622e31-cac4-4598-a3eb-80531e9ae85b";
 
-for (const missingColumn of ["referral_code", "report_snapshot"]) {
-  test(`lead schema fallback preserves model data when ${missingColumn} is missing`, async (t) => {
+function isolateLeadStore(t: TestContext, missingColumn?: string) {
     const environment = {
       SUPABASE_URL: "http://127.0.0.1:9",
       SUPABASE_SERVICE_ROLE_KEY: "fake-test-service-key",
@@ -34,13 +33,19 @@ for (const missingColumn of ["referral_code", "report_snapshot"]) {
       if (url.pathname === "/rest/v1/leads" && init?.method === "POST") {
         const inserted = JSON.parse(String(init.body)) as Record<string, unknown>;
         inserts.push(inserted);
-        if (Object.hasOwn(inserted, missingColumn)) {
+        if (missingColumn && Object.hasOwn(inserted, missingColumn)) {
           return Response.json({ code: "PGRST204", message: `Could not find the '${missingColumn}' column of 'leads' in the schema cache` }, { status: 400 });
         }
         return Response.json({ ...inserted, id: leadId }, { status: 201 });
       }
       return new Response(null, { status: init?.method === "POST" ? 201 : 204 });
     });
+    return inserts;
+}
+
+for (const missingColumn of ["referral_code", "report_snapshot"]) {
+  test(`lead schema fallback preserves model data when ${missingColumn} is missing`, async (t) => {
+    const inserts = isolateLeadStore(t, missingColumn);
     const { POST } = await import("../src/app/api/leads/route");
     const { buildRoofAnalysisProof } = await import("../src/lib/roof-analysis-proof");
     const analysis = TEST_ROOF_ANALYSIS as RoofAnalysis;
@@ -77,6 +82,45 @@ for (const missingColumn of ["referral_code", "report_snapshot"]) {
     }
   });
 }
+
+test("a signed report keeps exact bill limits and honors a trusted zero-savings result", async (t) => {
+  const inserts = isolateLeadStore(t);
+  const { POST } = await import("../src/app/api/leads/route");
+  const { buildRoofAnalysisProof } = await import("../src/lib/roof-analysis-proof");
+  const analysis = TEST_ROOF_ANALYSIS as RoofAnalysis;
+  const reportSnapshot = buildSolarReportSnapshot({ address: TEST_ADDRESS, analysis, activePanelCount: 10, monthlyBill: 200 });
+  const body = {
+    name: "QA Bill Review", email: "bill-review@example.test", address: TEST_ADDRESS,
+    signedRoofAnalysis: analysis, roofAnalysisProof: buildRoofAnalysisProof({ address: TEST_ADDRESS, analysis }),
+    formStartedAt: Date.now() - 12_000, reportSnapshot, annualSavings: 99999,
+  };
+  for (const monthlyBill of [1, 3027, 5000, 5001, 0, -1]) {
+    const before = inserts.length;
+    const res = await POST(new Request("http://localhost/api/leads", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, monthlyBill }),
+    }));
+    if (monthlyBill < 1 || monthlyBill > 5000) {
+      assert.equal(res.status, 400, await res.clone().text());
+      assert.equal(inserts.length, before);
+      continue;
+    }
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(inserts.length, before + 1);
+    const saved = inserts[before];
+    const snapshot = saved.report_snapshot as ReturnType<typeof buildSolarReportSnapshot>;
+    assert.equal(saved.monthly_bill, monthlyBill);
+    assert.equal(snapshot.monthlyBill, monthlyBill);
+    const { lead } = await res.json();
+    assert.equal(lead.monthlyBill, monthlyBill);
+    assert.equal(lead.reportSummary.annualSavings, snapshot.metrics.annualSavings);
+    assert.equal(saved.annual_savings, snapshot.metrics.annualSavings);
+    if (monthlyBill === 1) {
+      assert.equal(saved.annual_savings, 0);
+      assert.equal(lead.reportSummary.monthlySavings, 0);
+      assert.equal(lead.reportSummary.paybackYears, null);
+    }
+  }
+});
 
 test("lead submission accepts null optional referral values and a large signed analysis", async (t) => {
   const environment = {
