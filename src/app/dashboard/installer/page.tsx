@@ -12,6 +12,7 @@ import {
   normalizeLeadScoreLabel,
 } from "@/lib/lead-scoring";
 import { APP_NAME } from "@/lib/brand";
+import { readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
 import {
   DASHBOARD_SESSION_COOKIE,
   getDashboardAccessToken,
@@ -60,6 +61,7 @@ type DashboardLead = {
   monthly_bill: number;
   name: string;
   next_follow_up_at?: string | null;
+  installer_contact_consent?: boolean | null;
   notes?: string | null;
   panel_count?: number | null;
   pdf_downloaded?: boolean | null;
@@ -107,33 +109,18 @@ export default async function InstallerDashboardPage() {
 
   const supabase = getSupabaseAdminClient();
   const scoredLeadSelect =
-    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, lead_score, lead_score_label, notes, follow_up_status, follow_up_notes, last_contacted_at, next_follow_up_at, pdf_downloaded, pdf_generated, quote_requested, solar_suitability_score, twenty_year_savings, utility_bill_uploaded, status, created_at";
+    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, lead_score, lead_score_label, notes, follow_up_status, follow_up_notes, last_contacted_at, pdf_downloaded, pdf_generated, quote_requested, solar_suitability_score, twenty_year_savings, utility_bill_uploaded, status, created_at";
   const extendedLeadSelect =
     "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, status, created_at";
   const baseLeadSelect =
     "id, name, email, phone, address, monthly_bill, estimated_savings, created_at";
 
-  let leadsResult = (await supabase
-    .from("leads")
-    .select(scoredLeadSelect)
-    .order("created_at", { ascending: false })
-    .limit(250)) as unknown as LeadsQueryResult;
-
-  if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) {
-    leadsResult = (await supabase
-      .from("leads")
-      .select(extendedLeadSelect)
-      .order("created_at", { ascending: false })
-      .limit(250)) as unknown as LeadsQueryResult;
-  }
-
-  if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) {
-    leadsResult = (await supabase
-      .from("leads")
-      .select(baseLeadSelect)
-      .order("created_at", { ascending: false })
-      .limit(250)) as unknown as LeadsQueryResult;
-  }
+  const queryLeads = withDashboardContactColumns(async columns => (await supabase
+    .from("leads").select(columns).order("created_at", { ascending: false }).limit(250)) as unknown as LeadsQueryResult,
+    ["installer_contact_consent", "next_follow_up_at"]);
+  let leadsResult = await queryLeads(scoredLeadSelect);
+  if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(extendedLeadSelect);
+  if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(baseLeadSelect);
 
   const { data: leads, error } = leadsResult;
 
@@ -264,7 +251,8 @@ function mapInstallerLead(
     leadScoreLabel: normalizeLeadScoreLabel(lead.lead_score_label, leadScore),
     monthlyBill: Number(lead.monthly_bill ?? 0),
     name: lead.name,
-    nextFollowUpAt: lead.next_follow_up_at ?? getNextFollowUpFromSteps(followUps),
+    nextFollowUpAt: lead.next_follow_up_at,
+    contact: readDashboardContact(normalizeLeadStatus(lead.status) ? lead.installer_contact_consent : undefined, null),
     notes: lead.notes ?? "",
     panelCount: report.panelCount,
     pdfDownloaded: Boolean(lead.pdf_downloaded),
@@ -401,26 +389,6 @@ function getLastContactedFromFollowUps(followUps: FollowUpRow[]) {
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
 
   return processedTimes[0] ?? null;
-}
-
-function getNextFollowUpFromSteps(followUps: FollowUpRow[]) {
-  const now = Date.now();
-  const queuedTimes = followUps
-    .filter(
-      (followUp) =>
-        followUp.status === "queued" ||
-        followUp.status === "scheduled" ||
-        followUp.status === "failed"
-    )
-    .map((followUp) => followUp.scheduled_for)
-    .filter((value): value is string => Boolean(value))
-    .filter((value) => {
-      const timestamp = new Date(value).getTime();
-      return Number.isFinite(timestamp) && timestamp >= now - 24 * 60 * 60 * 1000;
-    })
-    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
-
-  return queuedTimes[0] ?? null;
 }
 
 function normalizeFollowUpStatus(value?: string | null): InstallerFollowUpStatus {

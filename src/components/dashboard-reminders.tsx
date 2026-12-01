@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { DashboardCrmLead } from "./dashboard-crm";
-import { eligibleForReminder, fromPhoenixInput, reminderAgenda, reminderLabel, toPhoenixInput } from "@/lib/lead-reminder";
+import { eligibleForReminder, fromPhoenixInput, reminderAgenda, reminderLabel, reminderPreset, toPhoenixInput, type ReminderCandidate } from "@/lib/lead-reminder";
 import { formatName } from "@/lib/name-format";
 
 export function ReminderAgenda({ leads, asOf, onOpen }: {
@@ -31,7 +31,7 @@ export function ReminderAgenda({ leads, asOf, onOpen }: {
 }
 
 export function ReminderEditor({ lead, onSaved }: {
-  lead: DashboardCrmLead; onSaved: (id: string, at: string | null, updatedAt: string) => void;
+  lead: ReminderCandidate; onSaved: (id: string, at: string | null, updatedAt: string) => void;
 }) {
   const [draft, setDraft] = useState(() => toPhoenixInput(lead.nextFollowUpAt));
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,11 @@ export function ReminderEditor({ lead, onSaved }: {
   const [error, setError] = useState("");
   if (!eligibleForReminder(lead)) return null;
   const saved = lead.nextFollowUpAt;
+  function chooseTime(value: string) {
+    setDraft(value);
+    setError("");
+    setNotice("");
+  }
   async function save(clear: boolean) {
     if (busy || saved === undefined) return;
     const at = clear ? null : fromPhoenixInput(draft);
@@ -70,7 +75,11 @@ export function ReminderEditor({ lead, onSaved }: {
       <p className="my-3 text-sm">{saved ? "Scheduled: " + reminderLabel(saved) + " (Phoenix)" : "No reminder scheduled."}</p>
       <label htmlFor="lead-reminder-time" className="block text-sm font-semibold">Reminder time (Phoenix)</label>
       <input id="lead-reminder-time" type="datetime-local" className="mt-1 min-h-11 max-w-full rounded-card border border-ridge bg-night px-3 text-ink"
-        value={draft} disabled={busy} onChange={e => { setDraft(e.target.value); setError(""); setNotice(""); }} />
+        value={draft} disabled={busy} onChange={e => chooseTime(e.target.value)} />
+      <div role="group" aria-label="Suggested reminder times" className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={busy} className="min-h-11 px-2 text-sm text-sky-200 underline" onClick={() => chooseTime(reminderPreset("hour", new Date()))}>In one hour</button>
+        <button type="button" disabled={busy} className="min-h-11 px-2 text-sm text-sky-200 underline" onClick={() => chooseTime(reminderPreset("weekday", new Date()))}>Next weekday at 9 AM</button>
+      </div>
       <div className="my-2 flex flex-wrap gap-2">
         <button className="crm-button crm-button-secondary" type="button" disabled={busy || draft === toPhoenixInput(saved)} onClick={() => void save(false)}>Save reminder</button>
         {saved && <button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={() => void save(true)}>Clear reminder</button>}

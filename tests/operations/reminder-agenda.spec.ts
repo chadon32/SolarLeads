@@ -1,5 +1,60 @@
 import { expect, test } from "playwright/test";
-import { toPhoenixInput } from "../../src/lib/lead-reminder";
+import { fromPhoenixInput, toPhoenixInput } from "../../src/lib/lead-reminder";
+
+test("installer presets save a team-only reminder and manual contact leaves it and delivery history intact", async ({ page }, info) => {
+  const num = info.project.name.endsWith("mobile") ? "25" : "13";
+  const label = "QA Homeowner " + num;
+  await page.goto("/dashboard");
+  await page.locator('input[type="password"]').fill("dashboard-workspace-local-qa");
+  await page.getByRole("button", { name: "Start secure session" }).click();
+  await expect(page.getByRole("link", { name: "Lead pipeline", exact: true })).toBeVisible();
+  const open = async (name: string) => {
+    await page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) })
+      .getByRole("button", { name: "View lead", exact: true }).click();
+    await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();
+  };
+  await page.goto("/dashboard/installer");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await open("QA Homeowner 02");
+  const editor = page.getByRole("region", { name: "Next follow-up reminder" });
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await open(label);
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(new URL(r.url()).pathname); });
+  const input = editor.getByLabel("Reminder time (Phoenix)");
+  await editor.getByRole("button", { name: "In one hour" }).click();
+  await expect(input).not.toHaveValue("");
+  await editor.getByRole("button", { name: "Next weekday at 9 AM" }).click();
+  const value = await input.inputValue();
+  expect(value).toMatch(/T09:00$/);
+  expect(writes).toEqual([]);
+  const saved = page.waitForResponse(r => new URL(r.url()).pathname === "/api/leads/reminder");
+  await editor.getByRole("button", { name: "Save reminder" }).click();
+  expect((await (await saved).json()).at).toBe(fromPhoenixInput(value));
+  await expect(editor.getByRole("status")).toHaveText("Reminder saved.");
+  const sequence = page.getByText("Recommended sequence", { exact: true }).locator("..");
+  const sequenceBefore = await sequence.innerText();
+  const contacted = page.waitForResponse(r => new URL(r.url()).pathname === "/api/leads/follow-up");
+  await page.getByRole("button", { name: "Mark contacted", exact: true }).click();
+  const update = await (await contacted).json();
+  expect(update.lead.nextFollowUpAt).toBe(fromPhoenixInput(value));
+  expect(update.lead.status).toBe("Contacted");
+  await expect(page.getByRole("button", { name: "Mark contacted", exact: true })).toBeEnabled();
+  expect(await sequence.innerText()).toBe(sequenceBefore);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goto("/dashboard?view=follow-ups");
+  await page.getByRole("region", { name: "Follow-up reminders" }).getByRole("button", { name: new RegExp(label) }).click();
+  await expect(input).toHaveValue(value);
+  await editor.getByRole("button", { name: "Clear reminder" }).click();
+  await expect(editor.getByRole("status")).toHaveText("Reminder cleared.");
+  expect(writes).toEqual(["/api/leads/reminder", "/api/leads/follow-up", "/api/leads/reminder"]);
+  const restored = await page.request.patch("/api/leads/status", { headers: { Origin: new URL(page.url()).origin },
+    data: { leadId: "00000000-0000-4000-8000-" + num.padStart(12, "0"), status: "new" } });
+  expect(restored.ok()).toBe(true);
+});
 
 test("opens an older due lead even when only recent submissions are selected", async ({ page }) => {
   await page.goto("/dashboard?view=follow-ups");
