@@ -94,6 +94,7 @@ type DashboardLead = {
   owns_home?: string | null;
   solar_timeline?: string | null;
   quote_notes?: string | null;
+  next_follow_up_at?: string | null;
   solar_suitability_score?: number | null;
   twenty_year_savings?: number | null;
   utility_bill_file_path?: string | null;
@@ -309,6 +310,7 @@ export default async function DashboardPage({
       id: lead.id,
       contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
       installerBrief: readInstallerBrief(lead),
+      nextFollowUpAt: lead.next_follow_up_at,
       name: formatName(lead.name),
       email: lead.email,
       phone: lead.phone ?? "",

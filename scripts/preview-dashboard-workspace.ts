@@ -26,6 +26,7 @@ let leads = Array.from({ length: 64 }, (_, index) => {
     installer_contact_consent: [true, false, null][index % 3],
     preferred_contact_method: index % 2 === 0 ? "Email" : "Phone",
     best_time_to_contact: index === 3 ? "Weekend" : null,
+    next_follow_up_at: index === 18 ? new Date(now - 7200000).toISOString() : null,
     solar_timeline: index === 3 ? "1-3 months" : null,
     owns_home: index === 3 ? "Own" : null,
     quote_notes: index === 3 ? "Can my detached garage support panels?" : index === 1 ? "Private report-only QA note" : null,
@@ -99,8 +100,13 @@ const fixtureServer = createServer(async (request, response) => {
       return;
     }
     const expectedUpdatedAt = url.searchParams.get("updated_at")?.replace(/^eq\./, "");
+    const expectedReminder = url.searchParams.get("next_follow_up_at");
+    const allowedStages = url.searchParams.get("status")?.match(/^in\.\((.*)\)$/)?.[1].replaceAll('"', "").split(",");
     const matching = leads.filter((lead) =>
-      (!id || lead.id === id) && (!expectedUpdatedAt || lead.updated_at === expectedUpdatedAt),
+      (!id || lead.id === id) && (!expectedUpdatedAt || lead.updated_at === expectedUpdatedAt)
+      && (!url.searchParams.has("installer_contact_consent") || lead.installer_contact_consent === true)
+      && (!allowedStages || allowedStages.includes(lead.status))
+      && (!expectedReminder || (expectedReminder === "is.null" ? lead.next_follow_up_at === null : lead.next_follow_up_at === expectedReminder.slice(3))),
     );
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -120,7 +126,7 @@ const fixtureServer = createServer(async (request, response) => {
     const projected = matching.slice(0, limit).map((lead) => {
       if (!url.searchParams.get("select")?.includes("snapshot_version:"))
         return lead;
-      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, ...record } = lead;
+      const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, next_follow_up_at, ...record } = lead;
       const columns = url.searchParams.get("select")?.split(",").map(col => col.trim()) ?? [];
       return {
         ...record,
@@ -130,6 +136,7 @@ const fixtureServer = createServer(async (request, response) => {
         ...(columns.includes("solar_timeline") ? { solar_timeline } : {}),
         ...(columns.includes("owns_home") ? { owns_home } : {}),
         ...(columns.includes("quote_notes") ? { quote_notes } : {}),
+        ...(columns.includes("next_follow_up_at") ? { next_follow_up_at } : {}),
         snapshot_version: snapshot.version,
         snapshot_created_at: snapshot.createdAt,
         snapshot_bill: snapshot.monthlyBill,

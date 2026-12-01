@@ -37,7 +37,7 @@ export function installerContactAction(lead: { contact: { request: ContactReques
 export function withDashboardContactColumns<T extends { error: { code?: string; message: string } | null }>(
   query: (columns: string) => Promise<T>,
 ) {
-  let optional = ["installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "owns_home", "solar_timeline", "quote_notes"];
+  let optional = ["installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "owns_home", "solar_timeline", "quote_notes", "next_follow_up_at"];
   return async (columns: string): Promise<T> => {
     for (;;) {
       const result = await query([columns, ...optional].join(", "));

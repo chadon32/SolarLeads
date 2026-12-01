@@ -29,6 +29,7 @@ import { trackEvent } from "@/lib/analytics";
 import { compareLeadPeriods } from "@/lib/lead-period-comparison";
 import { formatName } from "@/lib/name-format";
 import type { InstallerBrief } from "@/lib/installer-brief";
+import { ReminderAgenda, ReminderEditor } from "./dashboard-reminders";
 import {
   LEAD_SCORE_EXPLANATION,
   type LeadScoreLabel,
@@ -54,6 +55,7 @@ export type DashboardCrmLead = {
   id: string;
   contact: { request: ContactRequest; preferredMethod: string | null; callbackTime?: string | null };
   installerBrief?: InstallerBrief | null;
+  nextFollowUpAt?: string | null;
   name: string;
   email: string;
   phone: string;
@@ -847,6 +849,11 @@ export function DashboardCrm({
         )} />
       ) : null}
       {activeView === "follow-ups" ? (
+        <div className="crm-view-content">
+        <ReminderAgenda leads={leadItems} asOf={asOf} onOpen={id => {
+          if (!scopedLeadIds.has(id)) setPeriod("all");
+          openLead(id);
+        }} />
         <DashboardFollowUps
           leads={scopedLeads}
           queue={queue}
@@ -857,6 +864,7 @@ export function DashboardCrm({
           onSelect={openLead}
           onSend={(followUp) => void handleSendFollowUpNow(followUp)}
         />
+        </div>
       ) : null}
       {activeView === "pipeline" ? (
         <div className="crm-view-content">
@@ -1037,6 +1045,8 @@ export function DashboardCrm({
                 <LeadDetailPanel
                   followUps={followUpsForSelected}
                   lead={selectedLead}
+                  onReminderSaved={(id, at, updatedAt) => setLeadItems(items =>
+                    items.map(item => item.id === id ? { ...item, nextFollowUpAt: at, updatedAt } : item))}
                   onDownloadPdf={() => handlePdfDownload(selectedLead)}
                   onDeleteLead={() => void handleDeleteLead(selectedLead)}
                   onStatusChange={(nextStatus) =>
@@ -1320,6 +1330,7 @@ function LeadPipelineCard({
 }
 
 function LeadDetailPanel({
+  onReminderSaved,
   followUps,
   lead,
   isDeleting,
@@ -1332,6 +1343,7 @@ function LeadDetailPanel({
   pdfUnavailable,
   utilityBillUnavailable,
 }: {
+  onReminderSaved: (id: string, at: string | null, updatedAt: string) => void;
   followUps: DashboardCrmFollowUp[];
   lead: DashboardCrmLead;
   isDeleting: boolean;
@@ -1435,6 +1447,7 @@ function LeadDetailPanel({
         {installerContactAction(lead) ? <InstallerContactLink lead={lead} /> :
           <p className="mt-1 text-sm text-ink-muted">No usable contact details for the requested method.</p>}
       </section>}
+      <ReminderEditor key={lead.id} lead={lead} onSaved={onReminderSaved} />
       <div className="mt-5 grid gap-3 text-sm md:grid-cols-2">
         <DetailRow label="Email" value={lead.email} />
         <DetailRow label="Phone" value={lead.phone} />

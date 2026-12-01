@@ -10,6 +10,8 @@ Start in Dashboard > Overview > First-response inbox. It lists explicit installe
 
 On the homeowner's receipt, Invite a neighbor shares the public start page, never the private PDF. If the saved receipt has a supported referral code it is included; otherwise the invitation still works as a direct link. A report-only submission from a referred neighbor remains report-only. To evaluate this feature, use referral-linked submissions and their subsequent installer requests or won stages, not the number of times someone tapped Share.
 
+After a conversation, open the lead's **Next follow-up reminder** and choose a date and time in Phoenix. The date is shared with the installer workspace via the existing `next_follow_up_at` column. Saving or clearing a reminder does not change the sales stage or delivery queue, contact the homeowner, reserve an appointment, or create a device notification. **Dashboard > Follow-ups > Follow-up reminders** shows due and upcoming dates for open opted-in leads across all loaded submissions. Opening an older reminder widens the pipeline period if needed. Refresh for current due labels. After a conflicting change, reload before editing again.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.
