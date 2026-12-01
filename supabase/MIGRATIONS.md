@@ -10,6 +10,7 @@ deployment pipeline:
 5. `lead_consent_events.sql`
 6. `ai_qualified_solar_leads.sql`
 7. `20260715_hardening_foundation.sql`
+8. `20261126_fourfold_conversion.sql`
 
 All files are intended to be repeatable. The hardening foundation migration
 adds database-side `updated_at` triggers and does not delete or merge existing
@@ -28,3 +29,8 @@ Run migrations with a trusted Supabase role only. Keep the `leads`, consent,
 follow-up, cache, and utility-bill tables private with RLS enabled. The app
 uses the service role server-side; browser clients must not receive the
 service-role key.
+
+The Fourfold migration also creates the private, append-only
+`fourfold_outcome_relay_events` ledger. It starts empty and is populated only
+by explicit consultation opt-ins; the protected route reads it with the
+server-only `FOURFOLD_OUTCOME_RELAY_SOLARAI_TOKEN`.
