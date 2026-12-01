@@ -225,7 +225,7 @@ export function SolarReportDashboard({
       document.getElementById("report-tab-send")?.focus({ preventScroll: true });
       document
         .getElementById("report-dashboard")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        ?.scrollIntoView({ behavior: "instant", block: "start" });
     });
   };
 

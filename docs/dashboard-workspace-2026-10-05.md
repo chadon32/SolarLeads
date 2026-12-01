@@ -16,7 +16,7 @@ The redesigned `/dashboard` has four deep-linked views:
 - Overview: lead KPIs, daily submissions, current stages, and attention items.
 - Lead pipeline: searchable, paginated list and stage board, with lead details.
 - Analytics: equipment mix, report completeness, modeled values, and outcomes.
-- Follow-ups: the saved delivery queue and its current statuses.
+- Follow-ups: scheduled outreach and a separate **Report email delivery** work list for original reports. The report list respects the submission period and loaded history and always excludes test leads. Open a failed or skipped report, review the saved recipient, and confirm to retry only that requested report. This does not enable installer outreach. Accepted means provider acceptance, not inbox delivery. Check the provider for uncertain or in-progress attempts; unknown historical records have no retry action.
 
 Existing status changes, report and bill links, test lead classification, deletion,
 and follow-up operations remain available. Test lead outreach is disabled.

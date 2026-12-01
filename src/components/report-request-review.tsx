@@ -27,7 +27,8 @@ function ReviewRow({ title, value, edit, target }: { title: string; value: strin
             const field = document.getElementById(target);
             const parent = field?.closest("details");
             if (parent) parent.open = true;
-            field?.focus();
+            field?.focus({ preventScroll: true });
+            field?.scrollIntoView({ block: "center", behavior: "instant" });
           }}
           className="inline-flex min-h-11 min-w-11 items-center justify-center rounded text-sm font-semibold text-sky-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-sky-200">
           Edit<span className="sr-only"> {edit}</span>

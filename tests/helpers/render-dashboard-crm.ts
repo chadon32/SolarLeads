@@ -3,6 +3,7 @@
 // condition the unit tests use.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   DashboardCrm,
   type DashboardCrmLead,
@@ -64,9 +65,7 @@ const stats = {
   loadedAt: "2026-10-05T12:00:00.000Z",
 };
 
-process.stdout.write(
-  renderToStaticMarkup(
-    createElement(DashboardCrm, {
+const dashboard = createElement(DashboardCrm, {
       leads: [
         lead(
           "00000000-0000-4000-8000-0000000000a1",
@@ -84,6 +83,11 @@ process.stdout.write(
       initialView: process.argv[2]
         ? normalizeDashboardView(process.argv[2])
         : "pipeline",
-    }),
-  ),
-);
+});
+
+const unexpectedNavigation = () => { throw new Error("Navigation during static render"); };
+const router = {
+  bfcacheId: "static-dashboard", back: unexpectedNavigation, forward: unexpectedNavigation,
+  refresh: unexpectedNavigation, push: unexpectedNavigation, replace: unexpectedNavigation, prefetch: unexpectedNavigation,
+};
+process.stdout.write(renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router }, dashboard)));

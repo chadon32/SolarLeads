@@ -8,7 +8,8 @@ import {
   ArrowRight,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useClientReady } from "@/lib/use-client-ready";
 import { billOptionsIncluding } from "@/lib/monthly-bill-options";
 import { MAX_MONTHLY_BILL } from "@/lib/bill-average";
 import { BillAverageCalculator } from "@/components/bill-average-calculator";
@@ -186,9 +187,6 @@ function getEstimateHref({
 }
 
 // Server-rendered controls cannot accept input until React attaches their handlers.
-const subscribeToHydration = () => () => {};
-const clientReady = () => true;
-const serverReady = () => false;
 
 export function HomeClient({
   initialAddress = "",
@@ -203,7 +201,7 @@ export function HomeClient({
   nativeApp = false,
 }: HomeClientProps) {
   const router = useRouter();
-  const formReady = useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
+  const formReady = useClientReady();
   const startingMonthlyBill = normalizeMonthlyBill(initialMonthlyBill);
   const selectedAddress = initialAddress;
   const [solarData, setSolarData] = useState<RoofAnalysis | null>(null);

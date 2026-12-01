@@ -33,7 +33,8 @@ import {
 } from "@/lib/dashboard-auth";
 import { formatName } from "@/lib/name-format";
 import { readInstallerBrief } from "@/lib/installer-brief";
-import { readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
+import { DASHBOARD_CONTACT_COLUMNS, readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
+import { readReportDelivery } from "@/lib/report-delivery-queue";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { buildReportPdfPath } from "@/lib/report-access";
 import {
@@ -95,6 +96,8 @@ type DashboardLead = {
   solar_timeline?: string | null;
   quote_notes?: string | null;
   next_follow_up_at?: string | null;
+  email_sent_at?: string | null;
+  notification_status?: string | null;
   solar_suitability_score?: number | null;
   twenty_year_savings?: number | null;
   utility_bill_file_path?: string | null;
@@ -159,7 +162,8 @@ export default async function DashboardPage({
     .from("leads")
     .select(columns, { count: "exact" })
     .order("created_at", { ascending: false })
-    .limit(DASHBOARD_RECORD_LIMIT)) as unknown as LeadsQueryResult);
+    .limit(DASHBOARD_RECORD_LIMIT)) as unknown as LeadsQueryResult,
+    [...DASHBOARD_CONTACT_COLUMNS, "notification_status", "email_sent_at"]);
   let leadsResult = await queryLeads(scoredLeadSelect.replace("report_snapshot", DASHBOARD_SNAPSHOT_SELECT));
 
   if (
@@ -310,6 +314,7 @@ export default async function DashboardPage({
       id: lead.id,
       contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
       installerBrief: readInstallerBrief(lead),
+      reportDelivery: readReportDelivery(lead.notification_status, lead.email_sent_at),
       nextFollowUpAt: lead.next_follow_up_at,
       name: formatName(lead.name),
       email: lead.email,

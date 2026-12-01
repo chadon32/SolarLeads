@@ -55,6 +55,7 @@ test("review, edit, and send the same report details without opting into a call"
   });
   await page.goto("/estimate?bill=211&address=" + encodeURIComponent(TEST_ADDRESS));
   await new HomeEstimatePage(page).openReportForm();
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "auto");
   const toggle = page.getByText("Review my report request", { exact: true });
   const review = toggle.locator("..");
   await expect(review).not.toHaveAttribute("open", "");

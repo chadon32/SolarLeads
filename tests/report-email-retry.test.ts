@@ -33,6 +33,7 @@ test("report email retries claim delivery once and preserve uncertain outcomes",
   let sends = 0;
   let failFinalization = false;
   let failLookup = false;
+  let changeRecipientOnClaim = false;
   let providerBody: Record<string, unknown> = { id: "synthetic-message-id" };
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -49,6 +50,9 @@ test("report email retries claim delivery once and preserve uncertain outcomes",
     }
     assert.equal(init.method, "PATCH");
     const patch = JSON.parse(String(init.body));
+    if (changeRecipientOnClaim && patch.notification_status === "homeowner_email_sending") {
+      row.email = "new-address@example.test";
+    }
     if (failFinalization && patch.notification_status !== "homeowner_email_sending") {
       return Response.json({ message: "Synthetic finalize failure" }, { status: 503 });
     }
@@ -63,14 +67,27 @@ test("report email retries claim delivery once and preserve uncertain outcomes",
     return Response.json([{ ...row }]);
   });
   const { POST } = await import("../src/app/api/report/email/route");
-  const request = () => new Request("http://localhost/api/report/email", {
+  const request = (expectedEmail?: string) => new Request("http://localhost/api/report/email", {
     method: "POST",
     headers: { authorization: `Bearer ${env.DASHBOARD_ACCESS_TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify({ leadId: row.id }),
+    body: JSON.stringify({ leadId: row.id, expectedEmail }),
   });
-  const results = await Promise.all([POST(request()), POST(request())]);
+  assert.equal((await POST(request("previous@example.test"))).status, 409);
+  for (const status of ["legacy", "homeowner_email_sending", "homeowner_email_needs_review"]) {
+    row.notification_status = status;
+    assert.equal((await POST(request(row.email))).status, 409);
+  }
+  assert.equal(sends, 0);
+  row = { ...initial };
+  changeRecipientOnClaim = true;
+  assert.equal((await POST(request(initial.email))).status, 409);
+  assert.equal(sends, 0, "A recipient change after lookup must prevent the send");
+  changeRecipientOnClaim = false;
+  row = { ...initial };
+  const results = await Promise.all([POST(request(row.email)), POST(request(row.email))]);
   assert.equal(sends, 1, "Concurrent retries must send only one email");
   assert.ok(results.some((result) => result.status === 200));
+  assert.equal((await results.find(result => result.status === 200)!.json()).delivery, "accepted");
   assert.ok(results.every((result) => result.status === 200 || result.status === 409));
   const sentAt = row.email_sent_at;
   assert.ok(sentAt);
