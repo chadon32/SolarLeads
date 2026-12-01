@@ -18,6 +18,8 @@ After a conversation, open the lead's **Next follow-up reminder** and choose a d
 
 The installer drawer and lead pipeline share the same reminder editor. **In one hour** and **Next weekday at 9 AM** fill a draft in Phoenix time; only **Save reminder** writes it. Next weekday means the following Monday-Friday, not a holiday calendar. Logging contact in the installer drawer preserves a scheduled reminder and does not mark a queued email as delivered. Marking the follow-up closed or lost clears its reminder.
 
+**Installer dashboard > Installer worklist** opens on confirmed installer requests. Report-only, needs-review and test records have separate lists without sales shortcuts. Test status wins over any stored preference. Missing preference or an unrecognized stage is never treated as permission. Pipeline totals cover the latest 250 submissions, not the entire database. Closed requests remain counted but have no outreach shortcut. PDFs accessed counts records flagged when a PDF was served (inline or as a download), not visits to the report summary or proof a homeowner read it. CSV exports follow the active list and filters, omit notes, and leave email and phone blank outside the installer-request list.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.
