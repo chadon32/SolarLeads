@@ -1,7 +1,12 @@
-import type { SolarReportSnapshot } from "@/lib/report-snapshot";
 import { nonNegativeNumberOrNull } from "@/lib/dashboard-data";
 
+export type SavedSummarySnapshot = {
+  panelCount?: unknown;
+  metrics?: Partial<Record<"annualKwh" | "annualSavings" | "systemKw" | "panelCount" | "paybackYears" | "coveragePct", unknown>> | null;
+};
+
 type SavedReportValues = {
+  annual_energy_kwh?: number | null;
   annual_savings?: number | null;
   estimated_savings?: number | null;
   system_size_kw?: number | null;
@@ -13,16 +18,25 @@ type SavedReportValues = {
 /** Missing stored metrics are unknown, not zero or a new generic estimate. */
 export function buildSavedReportSummary(
   lead: SavedReportValues,
-  snapshot: SolarReportSnapshot | null
+  snapshot: SavedSummarySnapshot | null
 ) {
-  const metrics = snapshot?.metrics;
+  const selectedCount = panelNumber(snapshot?.panelCount);
+  const metricCount = panelNumber(snapshot?.metrics?.panelCount);
+  // A stale metric block for a different layout is not evidence about the selected array.
+  const metrics = selectedCount !== null && metricCount !== null && selectedCount !== metricCount ? null : snapshot?.metrics;
   return {
+    annualKwh: firstKnown(metrics?.annualKwh, lead.annual_energy_kwh),
     annualSavings: firstKnown(metrics?.annualSavings, lead.annual_savings, lead.estimated_savings),
     systemSizeKw: firstKnown(metrics?.systemKw, lead.system_size_kw),
-    panelCount: firstKnown(snapshot?.panelCount, metrics?.panelCount, lead.panel_count),
+    panelCount: selectedCount ?? metricCount ?? panelNumber(lead.panel_count),
     roiYears: firstKnown(metrics?.paybackYears, lead.roi_years),
     energyOffset: firstKnown(metrics?.coveragePct, lead.energy_offset_pct),
   };
+}
+
+function panelNumber(value: unknown) {
+  const n = nonNegativeNumberOrNull(value);
+  return n !== null && Number.isSafeInteger(n) ? n : null;
 }
 
 export function formatSavedReportValue(

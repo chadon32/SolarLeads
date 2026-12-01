@@ -11,11 +11,8 @@ import {
   buildRawReportPdfPath,
   verifyReportSignature,
 } from "@/lib/report-access";
-import {
-  normalizeSolarReportSnapshot,
-  type SolarReportSnapshot,
-} from "@/lib/report-snapshot";
-import { buildSavedReportSummary, formatSavedReportValue } from "@/lib/report-summary";
+import { ReportProposalReview } from "@/components/report-proposal-review";
+import { buildSavedReportSummary, formatSavedReportValue, type SavedSummarySnapshot } from "@/lib/report-summary";
 import { getSolarReadinessLabel } from "@/lib/solar-advisor";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -33,19 +30,17 @@ type ReportLead = {
   address: string | null;
   annual_energy_kwh?: number | null;
   annual_savings?: number | null;
-  created_at: string | null;
-  email: string | null;
   energy_offset_pct?: number | null;
   estimated_savings?: number | null;
   id: string;
-  monthly_bill?: number | null;
   name: string | null;
   panel_count?: number | null;
-  phone: string | null;
   roi_years?: number | null;
   solar_suitability_score?: number | null;
   system_size_kw?: number | null;
-  report_snapshot?: SolarReportSnapshot | null;
+  snapshot_metrics?: SavedSummarySnapshot["metrics"];
+  snapshot_panel_count?: string | null;
+  snapshot_readiness?: string | null;
 };
 
 export const metadata: Metadata = {
@@ -114,11 +109,10 @@ export default async function ReportViewerPage({
     );
   }
 
-  const snapshot = normalizeSolarReportSnapshot(lead.report_snapshot);
-  const { annualSavings, systemSizeKw, panelCount, roiYears, energyOffset } =
-    buildSavedReportSummary(lead, snapshot);
+  const { annualKwh, annualSavings, systemSizeKw, panelCount, roiYears, energyOffset } =
+    buildSavedReportSummary(lead, { panelCount: lead.snapshot_panel_count, metrics: lead.snapshot_metrics });
   const solarReadinessScore = firstFiniteOptionalNumber(
-    snapshot?.solarReadinessScore,
+    lead.snapshot_readiness,
     lead.solar_suitability_score
   );
   const solarReadinessLabel = getSolarReadinessLabel(solarReadinessScore ?? 0);
@@ -178,7 +172,7 @@ export default async function ReportViewerPage({
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <Metric label="Annual savings" value={formatSavedReportValue(annualSavings, "money")} source="Modeled" />
             <Metric label="System size" value={formatSavedReportValue(systemSizeKw, "kw")} source="Modeled" />
-            <Metric label="Panel count" value={formatSavedReportValue(panelCount, "panels")} source="Solar API" />
+            <Metric label="Panel count" value={formatSavedReportValue(panelCount, "panels")} source="Saved layout" />
             <Metric label="Estimated Payback" value={formatSavedReportValue(roiYears, "years")} source="Modeled" />
             <Metric label="Electricity use covered by solar" value={formatSavedReportValue(energyOffset, "percent")} source="Modeled" />
             <Metric
@@ -197,9 +191,9 @@ export default async function ReportViewerPage({
           <p className="text-xs font-semibold text-sky-300">
             PDF actions
           </p>
-          <h2 className="mt-2 text-2xl font-semibold">Open or save the full proposal</h2>
+          <h2 className="mt-2 text-2xl font-semibold">Open or save your full report</h2>
           <p className="mt-3 text-sm leading-6 text-slate-400">
-            Some embedded browsers do not render raw PDF files. This page gives you a readable report summary first, plus direct PDF links for normal browsers.
+            This report is a preliminary estimate, not an installer quote. Save a copy for your records or use the worksheet below to compare a written proposal.
           </p>
           <p className="mt-3 rounded-card border border-amber-200/15 bg-amber-300/10 px-4 py-3 text-xs leading-5 text-amber-100">
             If the PDF file opens as a blank screen in the in-app browser, open this page in Chrome, Edge, or Safari to save the PDF. The report summary on this page is still available immediately.
@@ -220,6 +214,7 @@ export default async function ReportViewerPage({
           </div>
         </article>
       </section>
+      <ReportProposalReview key={lead.id} baseline={{ panelCount, systemSizeKw, annualKwh }} />
     </ReportShell>
   );
 }
@@ -322,9 +317,10 @@ async function getLead(leadId: string) {
 
   const supabase = getSupabaseAdminClient();
   const selects = [
-    "id, name, email, phone, address, monthly_bill, estimated_savings, created_at, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score, report_snapshot",
-    "id, name, email, phone, address, monthly_bill, estimated_savings, created_at, panel_count, system_size_kw, annual_savings, annual_energy_kwh",
-    "id, name, email, phone, address, monthly_bill, estimated_savings, created_at",
+    "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score, snapshot_metrics:report_snapshot->metrics, snapshot_panel_count:report_snapshot->>panelCount, snapshot_readiness:report_snapshot->>solarReadinessScore",
+    "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score",
+    "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh",
+    "id, name, address, estimated_savings",
   ];
 
   for (const select of selects) {

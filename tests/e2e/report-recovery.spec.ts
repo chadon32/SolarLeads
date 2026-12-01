@@ -31,6 +31,7 @@ test("a failed download stays on the private receipt and a retry saves the file 
   await button.click();
   await expect(area.getByRole("status")).toContainText("download limit");
   await expect(area.getByRole("link", { name: "Open PDF report" })).toHaveAttribute("href", leadSuccess.lead.reportUrl);
+  await expect(area.getByRole("link", { name: /Compare an installer proposal/ })).toHaveAttribute("href", leadSuccess.lead.reportUrl + "#proposal-worksheet");
   const file = page.waitForEvent("download");
   await button.click();
   const preparing = area.getByRole("button", { name: "Preparing PDF..." });
@@ -53,6 +54,7 @@ test("links expire while the receipt is open without fetching or renewing the re
   await page.clock.fastForward(61_000);
   await expect(page.getByText(/This private report link has expired/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Open PDF report" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Compare an installer proposal/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Download PDF" })).toHaveCount(0);
   expect(pdfRequests).toBe(0);
 });
