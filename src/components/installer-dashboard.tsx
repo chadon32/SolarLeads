@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { formatDisplayAddress } from "@/lib/address-format";
+import { matchesReportReference } from "@/lib/report-reference";
 import { escapeDashboardCsvCell } from "@/lib/dashboard-data";
 import { installerConversationQueue, installerSummary, installerWorklist, WORKLISTS, type InstallerStage, type InstallerWorklist } from "@/lib/installer-worklists";
 import type { InstallerBrief } from "@/lib/installer-brief";
@@ -196,7 +197,7 @@ export function InstallerDashboard({
     return focusedLeads.filter((lead) => {
       if (installerWorklist(lead) !== worklist) return false;
       if (
-        query &&
+        query && !matchesReportReference(lead.id, query) &&
         ![lead.name, lead.email, lead.phone, lead.address, lead.city]
           .join(" ")
           .toLowerCase()
@@ -565,7 +566,7 @@ export function InstallerDashboard({
                 aria-label="Search records"
                 value={search}
                 onChange={event => setSearch(event.target.value)}
-                placeholder="Search leads"
+                placeholder="Search leads or report ID"
                 className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-500"
               />
             </label>
