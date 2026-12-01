@@ -1,7 +1,11 @@
 import { useId, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { BILL_MONTHS, calculateBillAverage, MAX_MONTHLY_BILL } from "@/lib/bill-average";
 
 type Props = { currentBill: number; onApply: (amount: number) => void };
+const BillHistoryImport = dynamic(() => import("./bill-history-import"), {
+  loading: () => <p role="status" className="py-3 text-sm text-ink-muted">Opening the history importer...</p>,
+});
 const money = (value: number) => "$" + value.toLocaleString("en-US");
 
 export function BillAverageCalculator({ currentBill, onApply }: Props) {
@@ -36,7 +40,9 @@ export function BillAverageCalculator({ currentBill, onApply }: Props) {
 
 function BillHistoryEditor({ onApply, onCancel }: { onApply: Props["onApply"]; onCancel: () => void }) {
   const id = useId();
-  const [mode, setMode] = useState<"annual" | "months">("annual");
+  const [mode, setMode] = useState<"annual" | "months" | "import">("annual");
+  const monthChoice = useRef<HTMLInputElement>(null);
+  const [importNotice, setImportNotice] = useState("");
   const [annualTotal, setAnnualTotal] = useState("");
   const [months, setMonths] = useState<string[]>(() => BILL_MONTHS.map(() => ""));
   const annual = mode === "annual";
@@ -50,13 +56,22 @@ function BillHistoryEditor({ onApply, onCancel }: { onApply: Props["onApply"]; o
       <fieldset>
         <legend className="text-base font-semibold text-ink">Which figures do you have?</legend>
         <div className="mt-1 flex flex-wrap gap-x-5">
-          {([["annual", "12-month total"], ["months", "Individual bills"]] as const).map(([value, label]) => (
+          {([["annual", "12-month total"], ["months", "Individual bills"], ["import", "Import billing history"]] as const).map(([value, label]) => (
             <label key={value} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
-              <input type="radio" name={id} checked={mode === value} onChange={() => setMode(value)} />{label}
+              <input ref={value === "months" ? monthChoice : undefined} type="radio" name={id} checked={mode === value}
+                onChange={() => { setImportNotice(""); setMode(value); }} />{label}
             </label>
           ))}
         </div>
       </fieldset>
+      {mode === "import" ? <BillHistoryImport months={months}
+        onReview={(values, count) => {
+          setMonths(values);
+          setImportNotice(count + (count === 1 ? " charge imported." : " charges imported.") + " Review the amounts below.");
+          setMode("months");
+          monthChoice.current?.focus();
+        }} onCancel={() => { setMode("months"); monthChoice.current?.focus(); }} /> : <>
+      {!annual && importNotice && <p className="mb-2 text-sm font-semibold text-sky-100">{importNotice}</p>}
       <p id={id + "-help"} className="mb-3 text-sm leading-6 text-ink-muted">{annual
         ? "Use electricity charges for the full 12 months, not your current account balance."
         : "Use bills from the last 12 months. Leave missing months blank; enter 0 only if that month's charge was zero."}</p>
@@ -86,6 +101,7 @@ function BillHistoryEditor({ onApply, onCancel }: { onApply: Props["onApply"]; o
           onClick={() => { if (result.monthlyBill !== null) onApply(result.monthlyBill); }}>Use this average</button>
         <button type="button" className="btn btn-quiet min-h-11" onClick={onCancel}>Cancel</button>
       </div>
+      </>}
     </section>
   );
 }
