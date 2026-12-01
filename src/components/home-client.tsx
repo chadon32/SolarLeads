@@ -17,6 +17,8 @@ import { AddressSearch } from "@/components/address-search";
 import { AnalysisSequence } from "@/components/analysis-sequence";
 import { SampleSolarReport } from "@/components/sample-solar-report";
 import type { DetailTab } from "@/components/solar-report-dashboard";
+import { EstimateResume } from "@/components/estimate-resume";
+import type { SavedEstimate } from "@/lib/estimate-resume";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import { normalizeFourfoldAttributionKey } from "@/lib/attribution";
@@ -106,21 +108,6 @@ type HomeClientProps = {
   initialPanelCount?: number;
   initialPanelId?: string;
   nativeApp?: boolean;
-};
-
-type SavedProgress = {
-  address: string;
-  annualSavings?: number;
-  monthlyBill?: number;
-  panelCount?: number;
-  savedAt: string;
-  addBattery?: boolean;
-  batteryOption?: string;
-  inverterType?: InverterType;
-  latitude?: number;
-  longitude?: number;
-  selectedPanelId?: string;
-  systemKw?: number;
 };
 
 const MONTHLY_BILL_RANGE_MESSAGE =
@@ -240,8 +227,6 @@ export function HomeClient({
   const [selectedInverterType, setSelectedInverterType] =
     useState<InverterType>(initialInverterType ?? "string");
   const [reportTab, setReportTab] = useState<DetailTab>("overview");
-  const [savedProgress, setSavedProgress] = useState<SavedProgress | null>(null);
-  const [showReturnBanner, setShowReturnBanner] = useState(false);
   const [totalEstimateCount, setTotalEstimateCount] = useState<number | null>(
     null
   );
@@ -307,31 +292,6 @@ export function HomeClient({
       // Referral and attribution are optional and must not affect the estimate workflow.
     }
 
-    let frame = 0;
-
-    try {
-      const saved = window.localStorage.getItem("solarProgress");
-      if (saved) {
-        const parsed = JSON.parse(saved) as SavedProgress;
-        const ageHours =
-          (Date.now() - new Date(parsed.savedAt).getTime()) / 3_600_000;
-
-        if (ageHours > 48) {
-          window.localStorage.removeItem("solarProgress");
-        } else if (
-          parsed.address &&
-          formatDisplayAddress(parsed.address) !== formatDisplayAddress(initialAddress)
-        ) {
-          frame = window.requestAnimationFrame(() => {
-            setSavedProgress(parsed);
-            setShowReturnBanner(true);
-          });
-        }
-      }
-    } catch {
-      window.localStorage.removeItem("solarProgress");
-    }
-
     void fetch("/api/neighborhood", { cache: "no-store" })
       .then((response) => response.json())
       .then((payload: { totalEstimateCount?: number }) => {
@@ -341,11 +301,6 @@ export function HomeClient({
       })
       .catch(() => undefined);
 
-    return () => {
-      if (frame) {
-        window.cancelAnimationFrame(frame);
-      }
-    };
   }, [initialAddress]);
 
   useEffect(() => {
@@ -450,40 +405,6 @@ export function HomeClient({
   ]);
 
   useEffect(() => {
-    if (!solarData?.validSite || !selectedAddress || !reportMetrics) {
-      return;
-    }
-
-    window.localStorage.setItem(
-      "solarProgress",
-      JSON.stringify({
-        address: selectedAddress,
-        annualSavings: reportMetrics.annualSavings,
-        monthlyBill,
-        panelCount: reportMetrics.panelCount,
-        savedAt: new Date().toISOString(),
-        addBattery,
-        batteryOption,
-        inverterType: selectedInverterType,
-        latitude: selectedLocation?.lat,
-        longitude: selectedLocation?.lng,
-        selectedPanelId,
-        systemKw: reportMetrics.systemKw,
-      })
-    );
-  }, [
-    addBattery,
-    batteryOption,
-    monthlyBill,
-    reportMetrics,
-    selectedAddress,
-    selectedInverterType,
-    selectedLocation,
-    selectedPanelId,
-    solarData?.validSite,
-  ]);
-
-  useEffect(() => {
     if (
       !selectedAddress ||
       window.location.pathname !== "/estimate" ||
@@ -527,12 +448,7 @@ export function HomeClient({
     monthlyBillError,
   ]);
 
-  const restoreProgress = () => {
-    if (!savedProgress?.address) {
-      return;
-    }
-
-    setShowReturnBanner(false);
+  const restoreProgress = (savedProgress: SavedEstimate) => {
     router.push(
       getEstimateHref({
         address: savedProgress.address,
@@ -555,11 +471,6 @@ export function HomeClient({
           savedProgress.selectedPanelId ?? DEFAULT_SOLAR_PANEL_ID,
       })
     );
-  };
-
-  const dismissReturnBanner = () => {
-    window.localStorage.removeItem("solarProgress");
-    setShowReturnBanner(false);
   };
 
   // When the estimate finishes loading, its heading takes focus so keyboard and
@@ -686,13 +597,6 @@ export function HomeClient({
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[1] h-1/2 bg-gradient-to-t from-night via-night/60 to-transparent" />
         </>
       )}
-      {!nativeApp && showReturnBanner && savedProgress ? (
-        <ReturnBanner
-          address={savedProgress.address}
-          onDismiss={dismissReturnBanner}
-          onRestore={restoreProgress}
-        />
-      ) : null}
       {!nativeApp || !showAnalysis ? (
       <section
         className={`relative z-10 mx-auto flex w-full max-w-7xl flex-col px-5 pt-5 sm:px-7 md:px-10 lg:px-12 ${
@@ -924,6 +828,7 @@ export function HomeClient({
               ) : null}
             </fieldset>
 
+            {!heroCompact && !nativeApp ? <EstimateResume onResume={restoreProgress} /> : null}
             {!heroCompact && !nativeApp ? <SampleSolarReport /> : null}
             {!heroCompact ? (
               <>
@@ -1026,6 +931,13 @@ export function HomeClient({
               />
             ) : null}
           </div>
+          {!nativeApp && reportMetrics && !monthlyBillError ? (
+            <EstimateResume setup={{
+              address: selectedAddress, monthlyBill, panelCount: reportMetrics.panelCount,
+              addBattery, batteryOption, inverterType: selectedInverterType, selectedPanelId,
+              latitude: selectedLocation?.lat, longitude: selectedLocation?.lng,
+            }} />
+          ) : null}
         </section>
       ) : null}
 
@@ -1290,44 +1202,6 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
         )
       : null}
     </>
-  );
-}
-
-function ReturnBanner({
-  address,
-  onDismiss,
-  onRestore,
-}: {
-  address: string;
-  onDismiss: () => void;
-  onRestore: () => void;
-}) {
-  return (
-    <div className="print-static-ui relative z-[70] mx-4 mt-4 flex max-w-5xl flex-col gap-3 rounded-card border border-sky-200/18 bg-slate-950/92 px-4 py-3 text-sm text-ink backdrop-blur-xl sm:fixed sm:inset-x-4 sm:bottom-[max(1rem,env(safe-area-inset-bottom))] sm:mx-auto sm:mt-0 sm:flex-row sm:items-center sm:justify-between">
-      <p className="leading-6 text-ink-muted">
-        Welcome back. Your estimate for{" "}
-        <span className="font-semibold text-ink">
-          {formatDisplayAddress(address)}
-        </span>{" "}
-        is saved.
-      </p>
-      <div className="flex shrink-0 flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={onRestore}
-          className="btn btn-primary min-h-11 px-4 py-2 text-xs"
-        >
-          Continue my estimate
-        </button>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="min-h-11 rounded-full border border-white/10 bg-white/[0.055] px-4 py-2 text-xs font-semibold text-ink-muted transition hover:bg-white/[0.1] hover:text-ink"
-        >
-          Start fresh
-        </button>
-      </div>
-    </div>
   );
 }
 

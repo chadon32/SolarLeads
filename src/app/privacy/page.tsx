@@ -23,7 +23,7 @@ export default function PrivacyPage() {
           available to you.
         </p>
         <p className="mt-2 text-xs font-medium text-ink-dim">
-          Last updated August 2, 2026
+          Last updated December 1, 2026
         </p>
         <NoticeSection title="Information collected">
           We collect the contact, property, electricity-bill, report-request,
@@ -48,6 +48,15 @@ export default function PrivacyPage() {
           Utility bills are kept in private storage and are not shown on public
           report pages. Homeowner report links are signed and expire. Do not
           forward a report link unless you intend to share that report.
+        </NoticeSection>
+        <NoticeSection title="Saving an estimate in your browser">
+          Save for later keeps one property address, its location if available, your monthly
+          bill amount, and equipment choices in this browser. No contact details, uploads,
+          or private report links are included in that save. You can resume it for 48 hours
+          after saving or updating it. We discard expired saves when the website next reads them.
+          Anyone using this browser can reopen the estimate. Choosing Forget saved estimate or
+          successfully requesting a report for that property clears the save. This does not
+          erase browser history or a report you already submitted.
         </NoticeSection>
         <NoticeSection title="Retention and requests">
           The current application stores submitted report and contact records in Supabase. A
