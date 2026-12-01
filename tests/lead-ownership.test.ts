@@ -70,7 +70,7 @@ test("anonymous lead submission cannot read or overwrite an existing homeowner",
   assert.equal(requests.some((item) => item.path === "/rest/v1/leads" && item.method === "GET"), false);
 });
 
-test("a saved lead is the conversion boundary and Fourfold failure does not change success", async (t) => {
+test("only a saved installer opt-in is a conversion and Fourfold failure does not change success", async (t) => {
   const environment = {
     SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SERVICE_ROLE_KEY: "fake-test-service-key",
     REPORT_SIGNING_SECRET: "isolated-regression-signing-secret", DISABLE_EMAIL_SENDING: "true",
@@ -85,6 +85,7 @@ test("a saved lead is the conversion boundary and Fourfold failure does not chan
   const { buildRoofAnalysisProof } = await import("../src/lib/roof-analysis-proof");
   const leadId = "e7622e31-cac4-4598-a3eb-80531e9ae85b";
   const sequence: string[] = [];
+  const conversions: Record<string, unknown>[] = [];
 
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -92,14 +93,7 @@ test("a saved lead is the conversion boundary and Fourfold failure does not chan
 
     if (url.pathname === "/api/conversions") {
       sequence.push("fourfold");
-      const attributionBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      assert.deepEqual(Object.keys(attributionBody).sort(), ["attributionKey", "eventId", "occurredAt"]);
-      assert.equal(attributionBody.eventId, leadId);
-      assert.match(String(attributionBody.occurredAt), /Z$/);
-      assert.equal(
-        attributionBody.attributionKey,
-        "solarai-threads-123e4567-e89b-12d3-a456-426614174000"
-      );
+      conversions.push(JSON.parse(String(init?.body)));
       throw new Error("Fourfold is unavailable");
     }
 
@@ -130,5 +124,16 @@ test("a saved lead is the conversion boundary and Fourfold failure does not chan
   assert.equal(response.status, 200, await response.clone().text());
   const responseBody = await response.json();
   assert.equal(responseBody.lead.id, leadId);
-  assert.deepEqual(sequence, ["lead-insert", "fourfold"]);
+  assert.deepEqual(sequence, ["lead-insert"]);
+  const optedIn = await POST(new Request("http://localhost/api/leads", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, email: "second@example.test", installerContactConsent: true, preferredContactMethod: "Email" }),
+  }));
+  assert.equal(optedIn.status, 200, await optedIn.clone().text());
+  assert.deepEqual(sequence, ["lead-insert", "lead-insert", "fourfold"]);
+  assert.equal(conversions.length, 1);
+  assert.deepEqual(Object.keys(conversions[0]).sort(), ["attributionKey", "eventId", "occurredAt"]);
+  assert.equal(conversions[0].eventId, leadId);
+  assert.match(String(conversions[0].occurredAt), /Z$/);
+  assert.equal(conversions[0].attributionKey, body.utm_id);
 });
