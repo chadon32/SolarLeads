@@ -76,6 +76,10 @@ test("submits one mocked report request and preserves displayed report values", 
   await installSafeApiMocks(page, { leadDelayMs: 300 });
   const home = new HomeEstimatePage(page);
   await home.openReadyEstimate();
+  const otherRoof = "89 Other Test Road";
+  await page.evaluate(address => localStorage.setItem("solarProgress", JSON.stringify({
+    address, savedAt: new Date().toISOString(),
+  })), otherRoof);
   await home.openReportForm();
 
   let leadRequests = 0;
@@ -96,6 +100,7 @@ test("submits one mocked report request and preserves displayed report values", 
   await submit.click();
 
   await expect(page).toHaveURL(/\/thank-you$/, { timeout: 15_000 });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("solarProgress") ?? "null")?.address)).toBe(otherRoof);
   expect(leadRequests).toBe(1);
   expect(leadPayload).toBeDefined();
   expect(leadPayload).toMatchObject({ phone: "", preferredContactMethod: "", bestTimeToContact: "", installerContactConsent: false });

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ReceiptReportActions } from "@/components/receipt-report-actions";
 import { INSTALLER_NOTE_LIMIT, planQuestionInsert, questionsFor, type VisitTopicId } from "@/lib/site-visit-questions";
 import { formatDisplayAddress } from "@/lib/address-format";
+import { forgetMatchingEstimate } from "@/lib/estimate-resume";
 import { trackEvent } from "@/lib/analytics";
 import { normalizeFourfoldAttributionKey } from "@/lib/attribution";
 import {
@@ -216,9 +217,9 @@ function persistSessionStorageItem(key: string, value: string) {
   }
 }
 
-function removeLocalStorageItem(key: string) {
+function clearSubmittedEstimate(address: string) {
   try {
-    window.localStorage.removeItem(key);
+    forgetMatchingEstimate(window.localStorage, address);
     return true;
   } catch {
     return false;
@@ -698,7 +699,7 @@ export function LeadCaptureForm({
       const sessionStoragePersisted =
         persistSessionStorageItem("solartelligenceThankYou", serializedThankYouPayload) &&
         persistSessionStorageItem("solarLeadData", serializedThankYouPayload);
-      const localStorageCleaned = removeLocalStorageItem("solarProgress");
+      const localStorageCleaned = clearSubmittedEstimate(initialAddress);
 
       if (!sessionStoragePersisted || !localStorageCleaned) {
         setStorageWarning(true);
@@ -942,7 +943,7 @@ export function LeadCaptureForm({
           ) : null}
 
           <p className="mt-6 text-sm leading-6 text-ink-dim">
-            Your roof settings stay on this device for up to 48 hours. {REPORT_DELIVERY_DISCLOSURE} Installer
+            If you choose Save for later on the website, your roof settings stay on this device for up to 48 hours. {REPORT_DELIVERY_DISCLOSURE} Installer
             contact stays off unless you tick the box above. See our{" "}
             <Link className="text-sky-200 underline underline-offset-4 hover:text-ink" href="/privacy">
               privacy notice
