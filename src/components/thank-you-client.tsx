@@ -17,6 +17,7 @@ import {
   APP_LEAD_DISCLOSURE_COPY,
   APP_NAME,
   APP_PRIVACY_COPY,
+  REPORT_SUPPORT_EMAIL,
 } from "@/lib/brand";
 import {
   getReportEmailDeliveryCopy,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/report-email-status";
 
 type ThankYouPayload = {
+  reportReference?: string | null;
   address?: string;
   annualSavings?: number;
   batteryAdded?: boolean;
@@ -51,6 +53,7 @@ const fallbackPayload: Required<Omit<ThankYouPayload, "reportUrl">> & {
   reportUrl?: string;
 } = {
   address: "Your Arizona home",
+  reportReference: null,
   annualSavings: 0,
   batteryAdded: false,
   batteryBrand: "",
@@ -129,6 +132,7 @@ export function ThankYouClient() {
       <h1 className="text-3xl font-semibold">{payload === null ? "Checking for your report" : "No report saved in this tab"}</h1>
       {payload !== null && <>
         <p className="my-4 leading-7 text-ink-muted">If you already requested a report, check your email or return to the tab where you submitted it.</p>
+        <p className="mb-4 leading-7 text-ink-muted">Still missing it? <a className="font-semibold text-sky-200 underline" href={`mailto:${REPORT_SUPPORT_EMAIL}`}>Email report support</a> from the address you used. You do not need to submit a second request.</p>
         <Link href="/" className="btn btn-secondary min-h-11 px-5">Start an estimate</Link>
       </>}
     </main>;
@@ -161,7 +165,7 @@ export function ThankYouClient() {
                     ? `We emailed your personalized ${APP_NAME} report. No installer follow-up was requested.`
                     : `${emailDeliveryCopy.message} No installer follow-up was requested.`}
               </p>
-              <ReceiptReportActions reportUrl={summary.reportUrl} />
+              <ReceiptReportActions reportUrl={summary.reportUrl} receiptId={summary.reportReference} email={summary.email} delivery={summary.emailDeliveryStatus} />
               <p className="mt-4 rounded-card border border-white/8 bg-slate-950/28 px-4 py-3 text-sm leading-6 text-slate-300">
                 {APP_PRIVACY_COPY}
               </p>

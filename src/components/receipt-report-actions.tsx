@@ -4,8 +4,13 @@ import { Download, FileText } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { getReceiptReportLinks } from "@/lib/receipt-report-links";
+import { ReportDeliveryHelp } from "@/components/report-delivery-help";
+import { reportReference } from "@/lib/report-reference";
+import { normalizeReportEmailDeliveryStatus } from "@/lib/report-email-status";
 
-export function ReceiptReportActions({ reportUrl }: { reportUrl?: string }) {
+export function ReceiptReportActions({ reportUrl, receiptId, email, delivery }: {
+  reportUrl?: string; receiptId?: string | null; email?: string; delivery?: string;
+}) {
   const links = getReceiptReportLinks(reportUrl);
   const expiresAt = links?.expiresAt;
   const [now, setNow] = useState(() => Date.now());
@@ -62,14 +67,15 @@ export function ReceiptReportActions({ reportUrl }: { reportUrl?: string }) {
     };
   }, [expiresAt, now]);
 
+  const help = <ReportDeliveryHelp reference={links?.reference ?? reportReference(receiptId)} email={email} status={normalizeReportEmailDeliveryStatus(delivery)} />;
   if (!links || now >= links.expiresAt) {
-    return <p role="status" className="mt-4 rounded-card border border-ridge px-4 py-3 text-sm leading-6 text-ink-muted">
+    return <><p role="status" className="mt-4 rounded-card border border-ridge px-4 py-3 text-sm leading-6 text-ink-muted">
       {links ? "This private report link has expired." : "This receipt has no usable private report link."}
-      {" "}If you already saved the PDF, you can still use that copy. Otherwise, <Link href="/" className="underline">start a fresh estimate</Link>.
-    </p>;
+      {" "}If you saved the PDF, you can still use that copy. Ask for help below, or <Link href="/" className="underline">start a fresh estimate</Link>.
+    </p>{help}</>;
   }
   const expiry = new Date(links.expiresAt);
-  return <section aria-label="Your private report" className="mt-5">
+  return <><section aria-label="Your private report" className="mt-5">
     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
       <button type="button" disabled={busy} onClick={savePdf} className="btn btn-primary min-h-12 gap-2 px-5 py-3 disabled:opacity-60">
         <Download aria-hidden="true" className="h-4 w-4" /> {busy ? "Preparing PDF..." : "Download PDF"}
@@ -87,5 +93,5 @@ export function ReceiptReportActions({ reportUrl }: { reportUrl?: string }) {
       Save a copy before your private link expires on{" "}
       <time dateTime={expiry.toISOString()}>{expiry.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time> (your local time).
     </p>
-  </section>;
+  </section>{help}</>;
 }

@@ -27,6 +27,7 @@ import {
 import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import { compareLeadPeriods } from "@/lib/lead-period-comparison";
+import { matchesReportReference, reportReference } from "@/lib/report-reference";
 import { formatName } from "@/lib/name-format";
 import type { InstallerBrief } from "@/lib/installer-brief";
 import { InstallerConversationBrief } from "./installer-conversation-brief";
@@ -289,7 +290,7 @@ export function DashboardCrm({
           return true;
         }
 
-        return [lead.name, lead.email, lead.phone, lead.address]
+        return matchesReportReference(lead.id, normalizedQuery) || [lead.name, lead.email, lead.phone, lead.address]
           .join(" ")
           .toLowerCase()
           .includes(normalizedQuery);
@@ -897,7 +898,7 @@ export function DashboardCrm({
                       setSearch(event.target.value);
                       setListPage(1);
                     }}
-                    placeholder="Search name, email, phone, or address"
+                    placeholder="Name, email, phone, address, or report ID"
                   />
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -1370,6 +1371,9 @@ function LeadDetailPanel({
           <p className="mt-2 text-sm leading-6 text-slate-400">
             {formatDisplayAddress(lead.address)}
           </p>
+          {reportReference(lead.id) && <p className="mt-1 text-xs text-slate-400">
+            Report ID: <span className="select-all font-mono text-ink">{reportReference(lead.id)}</span>
+          </p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
           <LeadScoreBadge label={lead.leadScoreLabel} score={lead.leadScore} />

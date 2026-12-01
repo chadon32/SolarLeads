@@ -1,4 +1,5 @@
 // Only fixed loopback slots are supported; never accept an external test target.
-const alternate = process.env.DASHBOARD_QA_SLOT === "alternate";
-export const qaAppPort = alternate ? 3184 : 3183;
-export const qaFixturePort = alternate ? 3284 : 3283;
+const slot = process.env.DASHBOARD_QA_SLOT;
+const offset = slot === "isolated" ? 2 : slot === "alternate" ? 1 : 0;
+export const qaAppPort = 3183 + offset;
+export const qaFixturePort = 3283 + offset;

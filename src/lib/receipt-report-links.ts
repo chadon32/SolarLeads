@@ -1,3 +1,5 @@
+import { reportReference } from "./report-reference";
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Return only app-relative routes. The PDF endpoint still verifies the original
@@ -22,6 +24,7 @@ export function getReceiptReportLinks(value: unknown) {
   const expiresAt = Number(exp);
   if (!Number.isSafeInteger(expiresAt) || !Number.isFinite(new Date(expiresAt).getTime())) return null;
   return {
+    reference: reportReference(id),
     expiresAt,
     viewer: `/report/${id}?${new URLSearchParams({ exp, token })}`,
     download: `/api/report/pdf?${new URLSearchParams({ leadId: id, raw: "1", download: "1", exp, token })}`,

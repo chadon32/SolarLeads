@@ -8,6 +8,7 @@ import Script from "next/script";
 import { FileCheck2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReceiptReportActions } from "@/components/receipt-report-actions";
+import { reportReference } from "@/lib/report-reference";
 import { ReportRequestReview } from "@/components/report-request-review";
 import { MAX_MONTHLY_BILL, readWholeMonthlyBill } from "@/lib/bill-average";
 import { INSTALLER_NOTE_LIMIT, planQuestionInsert, questionsFor, type VisitTopicId } from "@/lib/site-visit-questions";
@@ -669,6 +670,7 @@ export function LeadCaptureForm({
       setSavedLead(payload.lead);
 
       const thankYouPayload = {
+          reportReference: reportReference(payload.lead.id),
           address: formatDisplayAddress(payload.lead.address),
           annualSavings:
             payload.lead.reportSummary?.annualSavings ?? metrics.annualSavings,
@@ -1082,7 +1084,7 @@ function SavedReportConfirmation({
           confirmation is kept on this page and no second request is needed.
         </p>
       ) : null}
-      <ReceiptReportActions reportUrl={lead.reportUrl} />
+      <ReceiptReportActions reportUrl={lead.reportUrl} receiptId={lead.id} email={lead.email} delivery={lead.emailDeliveryStatus} />
       <p className="mt-3 text-sm text-slate-300">Saved for {formatDisplayAddress(lead.address)}.</p>
     </section>
   );

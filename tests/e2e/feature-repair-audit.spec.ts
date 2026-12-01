@@ -370,5 +370,10 @@ test(
     await expect(page.getByText(/Network error/i)).toHaveCount(0);
     expect(leadRequests).toBe(1);
     await capture(page, "desktop-1440x900-storage-failure-after-save");
+    await page.getByText("Help finding my report email", { exact: true }).click();
+    const draft = await page.getByRole("link", { name: "Draft support email" }).getAttribute("href");
+    expect(decodeURIComponent(draft!)).toContain("Report ID: 00000000");
+    expect(draft).not.toContain("token");
+    expect(leadRequests).toBe(1);
   }
 );
