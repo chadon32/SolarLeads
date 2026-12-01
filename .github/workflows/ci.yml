@@ -39,7 +39,9 @@ jobs:
   e2e:
     needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Hosted Ubuntu mirrors can take over 35 minutes to install WebKit dependencies.
+    # Budget setup separately instead of interrupting the browser suite mid-run.
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -52,14 +54,17 @@ jobs:
           name: next-build
           path: .next
       - run: npx playwright install --with-deps chromium firefox webkit
+        timeout-minutes: 45
       # The 3D screenshot baselines are Windows/Chromium captures; the rest of
       # that spec (face counts, overlap, mobile gate) still runs here.
       - run: npx playwright test --grep-invert "rebuilds as one building|absolute-scale legend"
+        timeout-minutes: 30
         env:
           # Test-only fixtures for the isolated Playwright server.
           DASHBOARD_ACCESS_TOKEN: "e2e-dashboard-token-fixture"
           REPORT_SIGNING_SECRET: "e2e-report-signing-fixture"
       - run: npx playwright test --config playwright.operations.config.ts
+        timeout-minutes: 8
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
