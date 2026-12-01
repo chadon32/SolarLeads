@@ -8,6 +8,7 @@ import Script from "next/script";
 import { FileCheck2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReceiptReportActions } from "@/components/receipt-report-actions";
+import { ReportRequestReview } from "@/components/report-request-review";
 import { INSTALLER_NOTE_LIMIT, planQuestionInsert, questionsFor, type VisitTopicId } from "@/lib/site-visit-questions";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { forgetMatchingEstimate } from "@/lib/estimate-resume";
@@ -848,7 +849,7 @@ export function LeadCaptureForm({
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3 sm:col-span-2">
-              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-200"
+              <input id="lead-installer-consent" type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-200"
                 checked={values.installerContactConsent} onChange={event => {
                   updateField("installerContactConsent", event.target.checked);
                   if (!event.target.checked) {
@@ -929,6 +930,12 @@ export function LeadCaptureForm({
             state={utilityBill}
             onChange={handleUtilityBillChange}
             onRemove={handleUtilityBillRemove}
+          />
+          <ReportRequestReview
+            values={values}
+            billStatus={utilityBill.status}
+            attached={Boolean(utilityBill.uploadClaim)}
+            filename={utilityBill.fileName}
           />
 
           {turnstileSiteKey ? (
@@ -1328,10 +1335,10 @@ function UtilityBillUploadCard({
           </span>
           <div>
             <p className="text-sm font-semibold text-ink">
-              Make this estimate more accurate
+              Attach a utility bill (optional)
             </p>
             <p className="mt-1 text-sm leading-6 text-slate-300">
-              Upload a recent utility bill so we can verify your usage and prepare a more accurate solar quote.
+              Your file uploads when you select it. It can be reviewed with your request; it does not change the monthly bill amount used in your estimate.
             </p>
             <p
               id="utility-bill-upload-help"
