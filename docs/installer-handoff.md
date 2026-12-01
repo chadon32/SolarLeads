@@ -38,6 +38,8 @@ Use these focus buttons to plan a shift in **Installer dashboard > Installer req
 
 Only one focus button applies at a time. Search and other filters narrow that list, and CSV exports only the resulting rows. Clock labels update while this tab is open; refresh to load another teammate's edits. None of these views sends outreach.
 
+**Calendar reminders:** Open an eligible record in either dashboard, save a reminder, then choose **Download saved reminder (.ics)**. In the operations dashboard, **Follow-ups > Follow-up reminders > Download next 7 days** includes saved reminders due in the next 168 hours from the last refresh, across loaded open, opted-in leads. It excludes overdue, closed, test and report-only leads. The calendar file lists times and the short report IDs; paste an ID into the pipeline or installer search, keeping the current worklist and filters in mind. An import is a snapshot, not a synced calendar, sales message or appointment. Update or remove imported entries yourself if the saved reminder or consent changes.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.

@@ -1,18 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { DashboardCrmLead } from "./dashboard-crm";
 import { eligibleForReminder, fromPhoenixInput, reminderAgenda, reminderLabel, reminderPreset, toPhoenixInput, type ReminderCandidate } from "@/lib/lead-reminder";
 import { formatName } from "@/lib/name-format";
+import { reminderCalendarItems } from "@/lib/reminder-calendar";
+import { reportReference } from "@/lib/report-reference";
+import { ReminderCalendarDownload } from "./reminder-calendar-download";
+import { useClientReady } from "@/lib/use-client-ready";
 
 export function ReminderAgenda({ leads, asOf, onOpen }: {
   leads: DashboardCrmLead[]; asOf: string; onOpen: (id: string) => void;
 }) {
   const items = reminderAgenda(leads, asOf);
+  const ready = useClientReady();
+  const upcoming = useMemo(() => reminderCalendarItems(leads, asOf), [leads, asOf]);
   const available = !leads.length || leads.some(lead => lead.nextFollowUpAt !== undefined);
   const row = ({ lead, at, group }: (typeof items)[number]) => (
     <li key={lead.id} className="border-t border-ridge">
-      <button type="button" className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 py-3 text-left" onClick={() => onOpen(lead.id)}>
+      <button type="button" disabled={!ready} className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 py-3 text-left" onClick={() => onOpen(lead.id)}>
         <strong className="text-sm text-ink">{formatName(lead.name) || "Homeowner"}</strong>
         <span className="text-sm text-ink-muted">{group} · <time dateTime={at}>{reminderLabel(at)}</time></span>
       </button>
@@ -26,6 +32,12 @@ export function ReminderAgenda({ leads, asOf, onOpen }: {
     {!available ? <p>Reminder dates are unavailable for these records.</p> : !items.length ? <p>No reminders scheduled. Open an eligible lead to set one.</p> : <>
       <ul>{items.slice(0, 5).map(row)}</ul>
       {items.length > 5 && <details className="crm-chart-data"><summary>View {items.length - 5} more</summary><ul>{items.slice(5).map(row)}</ul></details>}
+      <div className="mt-4 border-t border-ridge pt-3">
+        {upcoming.length ? <>
+          <ReminderCalendarDownload items={upcoming} filename="SolarTelligence-weekly-reminders.ics" label={`Download next 7 days (.ics) · ${upcoming.length}`} />
+          <p className="mt-2 text-sm text-ink-muted">From the last dashboard refresh. Times and report IDs only. Imported copies do not sync when reminders change.</p>
+        </> : <p className="text-sm text-ink-muted">No upcoming reminders in the next 7 days as of the last refresh.</p>}
+      </div>
     </>}
   </section>;
 }
@@ -37,6 +49,8 @@ export function ReminderEditor({ lead, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const { id, status, nextFollowUpAt, contact: { request } } = lead;
+  const calendarItems = useMemo(() => reminderCalendarItems([{ id, status, nextFollowUpAt, contact: { request } }]), [id, status, nextFollowUpAt, request]);
   if (!eligibleForReminder(lead)) return null;
   const saved = lead.nextFollowUpAt;
   function chooseTime(value: string) {
@@ -85,6 +99,10 @@ export function ReminderEditor({ lead, onSaved }: {
         {saved && <button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={() => void save(true)}>Clear reminder</button>}
       </div>
       <p role="status" className="text-sm text-ink-muted">{busy ? "Saving reminder…" : notice}</p>
+      {calendarItems.length > 0 && !busy && (draft === toPhoenixInput(saved) ? <div className="mt-3">
+        <ReminderCalendarDownload items={calendarItems} filename="SolarTelligence-follow-up.ics" label="Download saved reminder (.ics)" />
+        <p className="mt-2 text-xs leading-5 text-ink-muted">Includes the saved time and report ID {reportReference(id)}, not homeowner details. Update your calendar separately if you change or clear the reminder.</p>
+      </div> : <p className="mt-2 text-sm text-ink-muted">Save your changes before downloading the updated reminder.</p>)}
       {error && <p role="alert" className="text-sm text-amber-100">{error}</p>}
     </>}
   </section>;

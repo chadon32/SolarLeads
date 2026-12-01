@@ -36,7 +36,7 @@ function foldLine(line: string) {
   return folded;
 }
 
-function stamp(date: Date) {
+export function calendarStamp(date: Date) {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -45,8 +45,8 @@ export function siteVisitCalendar(schedule: VisitSchedule, agenda: string, id: s
   if (!times || !agenda.trim() || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || !Number.isFinite(created.getTime())) return null;
   return [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SolarTelligence//Site visit agenda//EN",
-    "BEGIN:VEVENT", "UID:" + id + "@solartelligence.com", "DTSTAMP:" + stamp(created),
-    "DTSTART:" + stamp(times.start), "DTEND:" + stamp(times.end),
+    "BEGIN:VEVENT", "UID:" + id + "@solartelligence.com", "DTSTAMP:" + calendarStamp(created),
+    "DTSTART:" + calendarStamp(times.start), "DTEND:" + calendarStamp(times.end),
     "SUMMARY:Solar installer site visit", "DESCRIPTION:" + textValue(agenda), "CLASS:PRIVATE",
     "END:VEVENT", "END:VCALENDAR",
   ].map(foldLine).join("\r\n") + "\r\n";
