@@ -350,7 +350,7 @@ export function DashboardCrm({
   const showSelectedLead = () => {
     window.requestAnimationFrame(() => {
       const detail = document.getElementById("crm-selected-lead");
-      detail?.scrollIntoView({ block: "start" });
+      detail?.scrollIntoView({ block: "start", behavior: "instant" });
       detail?.focus({ preventScroll: true });
     });
   };

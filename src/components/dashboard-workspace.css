@@ -1,3 +1,7 @@
+/* Switching records moves focus. Settle the viewport before the next form tap. */
+html:has(.solar-workspace) {
+  scroll-behavior: auto;
+}
 .solar-workspace {
   --crm-bg: #080f16;
   --crm-panel: #101b25;
