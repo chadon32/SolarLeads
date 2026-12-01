@@ -201,6 +201,11 @@ body {
   text-rendering: geometricPrecision;
 }
 
+/* Keep report edit links and the submit target stationary during focus changes. */
+html:has(#report-tabpanel[aria-labelledby="report-tab-send"]) {
+  scroll-behavior: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
