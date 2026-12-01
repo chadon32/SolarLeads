@@ -1,40 +1,19 @@
-import { useRef, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { buildInstallerMeetingBrief, compareCashOffers, compareInstallerQuote, readCashQuote, type CashQuoteDraft } from "@/lib/installer-quote-comparison";
+import { compareSetups, type EstimateSnapshot, type SetupControls } from "@/lib/setup-comparison";
 
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency", currency: "USD", maximumFractionDigits: 0,
-});
 const card = "min-w-0 rounded-card border border-ridge bg-night/50 p-4 sm:p-5";
 const action = "min-h-11 rounded-full border border-ridge px-4 text-sm font-semibold text-ink hover:border-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200";
 
-export type EstimateSnapshot = {
-  module: string;
-  inverter: string;
-  battery: string;
-  monthlyBill: number;
-  panelCount: number;
-  systemKw: number;
-  installedCost: number;
-  annualSavings: number;
-};
-
-export function ScenarioComparison({ current, baseline, onPin }: {
+export function ScenarioComparison({ current, baseline, onPin, onApply }: {
   current: EstimateSnapshot;
   baseline: EstimateSnapshot | null;
   onPin: (value: EstimateSnapshot | null) => void;
+  onApply: (setup: SetupControls) => void;
 }) {
   const pinButton = useRef<HTMLButtonElement>(null);
-  const delta = baseline ? Math.round(current.annualSavings) - Math.round(baseline.annualSavings) : 0;
-  const rows: [string, (s: EstimateSnapshot) => string][] = [
-    ["Panel layout", s => `${s.panelCount} panels / ${s.systemKw.toFixed(1)} kW`],
-    ["Panel model", s => s.module],
-    ["Inverter", s => s.inverter],
-    ["Battery", s => s.battery],
-    ["Monthly bill", s => dollars.format(s.monthlyBill)],
-    ["Installed cost before incentives", s => dollars.format(s.installedCost)],
-    ["First-year bill savings", s => dollars.format(s.annualSavings)],
-  ];
-  const identical = baseline !== null && rows.every(([, show]) => show(baseline) === show(current));
+  const [notice, setNotice] = useState("");
+  const comparison = baseline ? compareSetups(baseline, current) : null;
   return (
     <section aria-labelledby="compare-setups-heading" className={card}>
       <h3 id="compare-setups-heading" className="text-lg font-semibold text-ink">Compare two setups</h3>
@@ -43,36 +22,45 @@ export function ScenarioComparison({ current, baseline, onPin }: {
         The baseline stays with this roof until you refresh or leave the estimate.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button ref={pinButton} type="button" className={action} onClick={() => onPin({ ...current })}>
+        <button ref={pinButton} type="button" className={action} onClick={() => { setNotice(""); onPin({ ...current }); }}>
           {baseline ? "Replace baseline with current" : "Pin current setup"}
         </button>
         {baseline && <button type="button" className={action} onClick={() => {
+          setNotice("");
           onPin(null);
           pinButton.current?.focus();
         }}>Clear baseline</button>}
+        {baseline && comparison?.canSwap && <button type="button" className={action} onClick={() => {
+          onApply(baseline);
+          onPin({ ...current });
+          setNotice(`Setups swapped. Now using ${baseline.panelCount} ${baseline.module} panels, ${baseline.inverter}, ${baseline.battery}, and a $${baseline.monthlyBill} monthly bill. Your other setup is pinned.`);
+        }}>Swap setups</button>}
       </div>
       <p role="status" className="mt-2 text-sm font-semibold text-sky-100">
-        {!baseline ? "No baseline pinned." : identical ? "Current setup matches your baseline."
-          : delta === 0 ? "The setup changed. Estimated first-year bill savings are unchanged."
-          : `With the current setup, estimated first-year bill savings are ${dollars.format(Math.abs(delta))} ${delta > 0 ? "higher" : "lower"}.`}
+        {comparison?.summary ?? "No baseline pinned."}
       </p>
-      {baseline && (
+      <span className="sr-only" aria-live="polite" aria-atomic="true">{notice}</span>
+      {comparison && <>
+        {comparison.canSwap && <p className="mt-1 text-sm leading-6 text-ink-muted">Swap to use the pinned setup in the roof model and report form. Your current setup becomes the baseline, so you can switch back. Nothing is submitted.</p>}
         <table className="mt-3 w-full table-fixed border-collapse text-left text-xs leading-5 text-ink sm:text-sm">
           <caption className="sr-only">Pinned baseline and current estimate for this roof</caption>
           <thead className="text-ink-muted"><tr>
             {["Measure", "Baseline", "Current"].map(label => <th key={label} scope="col" className="px-1.5 py-2">{label}</th>)}
           </tr></thead>
-          <tbody>{rows.map(([label, show]) => (
+          <tbody>{comparison.rows.map(({ label, baseline: pinned, current: active }) => (
             <tr key={label} className="border-t border-ridge">
               <th scope="row" className="break-words px-1.5 py-2 align-top font-medium">{label}</th>
-              <td className="break-words px-1.5 py-2 align-top text-ink-muted">{show(baseline)}</td>
+              <td className="break-words px-1.5 py-2 align-top text-ink-muted">{pinned}</td>
               <td className="break-words px-1.5 py-2 align-top">
-                {show(current) !== show(baseline) ? <strong>{show(current)}</strong> : show(current)}
+                {active !== pinned ? <strong>{active}</strong> : active}
               </td>
             </tr>
           ))}</tbody>
         </table>
-      )}
+        <a href={"data:text/plain;charset=utf-8," + encodeURIComponent(comparison.text)}
+          download="SolarTelligence-setup-comparison.txt" className={`mt-3 inline-flex items-center ${action}`}>Download setup comparison (.txt)</a>
+        <p className="mt-1 text-xs leading-5 text-ink-dim">Includes both bills, equipment choices and estimates. No address, contact information or private report link.</p>
+      </>}
     </section>
   );
 }

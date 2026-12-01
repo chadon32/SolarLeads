@@ -78,6 +78,7 @@ export default function SolarGuidePage() {
             ].map(([term, definition]) => <div key={term} className="rounded-card border border-white/10 bg-white/[0.035] p-4"><dt className="font-semibold text-ink">{term}</dt><dd className="mt-2">{definition}</dd></div>)}
           </dl>
           <p>Compare the same panel count, equipment, battery choice, and payment method across scenarios. Request an itemized installed quote and verify current incentives and eligibility rather than treating a calculator assumption as a promised discount.</p>
+          <p>To see what a battery or a different panel layout changes on your roof, open Savings and choose <strong>Pin current setup</strong> before changing anything. <strong>Swap setups</strong> puts the pinned version back on the roof without losing the other version. You can download the two columns to discuss at home without requesting a call.</p>
         </GuideSection>
         <GuideSection id="assumptions" title="4. How to read this result">
           <p>Every number in a Solartelligence report is a preliminary model. The source badge beside a readout tells you whether a value came from available roof data, a homeowner adjustment, a published equipment input, or a planning assumption.</p>

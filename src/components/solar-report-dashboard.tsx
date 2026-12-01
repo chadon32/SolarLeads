@@ -6,11 +6,13 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { RedactedScenarioShareCard } from "@/components/redacted-scenario-share-card";
-import { InstallerQuoteComparison, ScenarioComparison, type EstimateSnapshot } from "@/components/estimate-planning-tools";
+import { InstallerQuoteComparison, ScenarioComparison } from "@/components/estimate-planning-tools";
+import type { EstimateSnapshot, SetupControls } from "@/lib/setup-comparison";
 import type { CashQuoteDraft } from "@/lib/installer-quote-comparison";
 import { InstallerVisitAgenda, type VisitCalendarDraft } from "@/components/installer-visit-agenda";
 import type { VisitTopicId } from "@/lib/site-visit-questions";
@@ -67,6 +69,7 @@ type SolarReportDashboardProps = {
   address: string;
   analysis: RoofAnalysis;
   activePanelCount?: number;
+  onApplySetup: (setup: SetupControls) => void;
   onPanelCountChange?: (count: number) => void;
   monthlyBill?: number;
   onSelectedInverterTypeChange?: (inverterType: InverterType) => void;
@@ -120,6 +123,7 @@ const financingCopy: Record<FinancingMode, string> = {
 export function SolarReportDashboard({
   activeTab: externalActiveTab,
   activePanelCount,
+  onApplySetup,
   onPanelCountChange,
   address,
   analysis,
@@ -327,7 +331,9 @@ export function SolarReportDashboard({
               <ScenarioComparison
                 baseline={baseline}
                 onPin={setBaseline}
+                onApply={onApplySetup}
                 current={{
+                  panelId: selectedPanel.id, inverterType: selectedInverter.id, batteryId: selectedBattery?.id ?? null,
                   module: `${selectedPanel.brand} ${selectedPanel.model}`,
                   inverter: selectedInverter.label,
                   battery: selectedBattery ? `${selectedBattery.brand} ${selectedBattery.model}` : "No battery",
@@ -392,6 +398,7 @@ function PanelsTab({
   values: DashboardValues;
 }) {
   const [showComparison, setShowComparison] = useState(true);
+  const panelHeading = useRef<HTMLHeadingElement>(null);
   const [sortKey, setSortKey] = useState<PanelSortKey>("paybackYears");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const selectedInverter = getInverterOption(selectedInverterType);
@@ -470,7 +477,7 @@ function PanelsTab({
           <p className="text-xs font-semibold text-sky-100/82">
             Panel selection
           </p>
-          <h3 className="mt-2 text-xl font-semibold tracking-tight text-ink">
+          <h3 ref={panelHeading} tabIndex={-1} className="mt-2 text-xl font-semibold tracking-tight text-ink">
             Recommended panel for this roof
           </h3>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-ink-muted">
@@ -483,6 +490,9 @@ function PanelsTab({
             as of {ARIZONA_INSTALLED_COST_MARKET.asOf}; actual equipment pricing,
             availability, labor, and financing require an installer quote.
           </p>
+          <a href="#rooftop-analysis" className="inline-flex min-h-11 items-center text-sm font-semibold text-sky-100 underline underline-offset-4">
+            View this layout on the roof
+          </a>
         </div>
         <SourceBadge source="modeled" />
       </div>
@@ -518,11 +528,8 @@ function PanelsTab({
                 isSelected={false}
                 onSelect={() => {
                   onSelectedPanelIdChange?.(panel.id);
-                  window.requestAnimationFrame(() => {
-                    document
-                      .getElementById("solar-workspace")
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  });
+                  // The chosen alternative moves into the featured card; keep the viewport in this section.
+                  window.requestAnimationFrame(() => panelHeading.current?.focus({ preventScroll: true }));
                 }}
                 panel={panel}
               />

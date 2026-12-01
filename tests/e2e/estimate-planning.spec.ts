@@ -198,6 +198,68 @@ test("a homeowner can pin, adjust, replace and clear a roof setup", async ({ pag
   await expect(tool.getByRole("button", { name: "Pin current setup" })).toBeFocused();
 });
 
+test("swap both roof setups, keep each choice and download only the comparison shown", async ({ page }) => {
+  test.setTimeout(70_000);
+  await page.goto("/estimate?panels=5&bill=211&address=" + encodeURIComponent(TEST_ADDRESS));
+  const savings = page.getByRole("tab", { name: "Savings", exact: true });
+  await savings.click();
+  const tool = page.getByRole("region", { name: "Compare two setups" });
+  const swap = tool.getByRole("button", { name: "Swap setups" });
+  const fileLink = tool.getByRole("link", { name: /Download setup comparison/ });
+  const tracked = ["bill", "panels", "panel", "inverter", "addBattery", "battery"];
+  const inputs = () => tracked.map(key => new URL(page.url()).searchParams.get(key));
+  await expect.poll(inputs).toEqual(["211", "5", "qcells-q-peak-duo", "string", null, null]);
+  const initial = inputs();
+  await expect(fileLink).toHaveCount(0);
+  await tool.getByRole("button", { name: "Pin current setup" }).click();
+  await expect(swap).toHaveCount(0);
+  const bill = page.locator("#estimate-monthly-bill");
+  await bill.selectOption("350");
+  await page.getByRole("tab", { name: "Panels", exact: true }).click();
+  await page.getByRole("button", { name: "Select this panel", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Recommended panel for this roof" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "View this layout on the roof" })).toHaveAttribute("href", "#rooftop-analysis");
+  await page.getByRole("button", { name: /^Microinverters / }).click();
+  await page.getByRole("button", { name: "Add battery", exact: true }).click();
+  await page.getByRole("button", { name: /Generac PWRcell M6/ }).click();
+  await savings.click();
+  const usage = page.getByRole("region", { name: "Can my roof match my annual electricity use?" });
+  await usage.getByRole("textbox", { name: "Annual electricity use (kWh)" }).fill("45000");
+  await usage.getByRole("button", { name: /Try roof maximum/ }).click();
+  await expect.poll(() => Number(inputs()[1])).toBeGreaterThan(5);
+  const alternative = inputs();
+  expect(alternative[0]).toBe("350");
+  expect(alternative[2]).not.toBe(initial[2]);
+  expect(alternative.slice(3)).toEqual(["microinverters", "1", "pwrcell"]);
+  const mutations: string[] = [];
+  page.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/") && r.method() !== "GET") mutations.push(r.url()); });
+  await swap.click();
+  await expect.poll(inputs).toEqual(initial);
+  await expect(bill).toHaveValue("211");
+  const rows = tool.locator("tbody tr");
+  await expect(tool.getByRole("row", { name: /^Battery / }).getByRole("cell").last()).toHaveText("No battery");
+  const download = page.waitForEvent("download");
+  await fileLink.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("SolarTelligence-setup-comparison.txt");
+  const content = await readFile((await file.path())!, "utf8");
+  for (const row of await rows.all()) {
+    const [label, pinned, active] = await row.locator("th,td").allTextContents();
+    expect(content).toContain(label + "\n  Pinned baseline: " + pinned + "\n  Current setup: " + active);
+  }
+  expect(content).not.toContain(TEST_ADDRESS);
+  expect(content).not.toMatch(/https?:|\/report\/|45000/);
+  await page.getByRole("tab", { name: "Send Report", exact: true }).click();
+  await expect(page.getByLabel("Average monthly electric bill")).toHaveValue(/^\$200.\$299$/);
+  await savings.click();
+  await swap.click();
+  await expect.poll(inputs).toEqual(alternative);
+  await page.getByRole("tab", { name: "Send Report", exact: true }).click();
+  await expect(page.getByLabel("Average monthly electric bill")).toHaveValue(/^\$300.\$399$/);
+  expect(await page.evaluate(() => localStorage.getItem("solarProgress"))).toBeNull();
+  expect(mutations).toEqual([]);
+});
+
 test("two installer offers compare total and per-watt prices without sharing quote data", async ({ page }, testInfo) => {
   const requests: string[] = [];
   page.on("request", req => requests.push(req.url() + (req.postData() ?? "")));
