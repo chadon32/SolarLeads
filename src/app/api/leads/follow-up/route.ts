@@ -81,7 +81,7 @@ export async function PATCH(request: Request) {
     const nextFollowUpAt = getNextFollowUpAt(action, body.nextFollowUpAt, now);
     const updatePayload: Record<string, string | null> = {
       follow_up_status: followUpStatusLabels[action],
-      next_follow_up_at: nextFollowUpAt,
+      ...(nextFollowUpAt === undefined ? {} : { next_follow_up_at: nextFollowUpAt }),
     };
 
     if (typeof body.followUpNotes === "string") {
@@ -98,14 +98,19 @@ export async function PATCH(request: Request) {
     }
 
     const supabase = getSupabaseAdminClient();
-    const { data, error } = await supabase
+    let update = supabase
       .from("leads")
       .update(updatePayload)
-      .eq("id", leadId)
+      .eq("id", leadId);
+    if (action === "first-follow-up-due") {
+      update = update.eq("installer_contact_consent", true)
+        .in("status", ["New", "Contacted", "Quote Requested", "new", "contacted", "quote-requested", "quoted"]);
+    }
+    const { data, error } = await update
       .select(
         "id, follow_up_status, follow_up_notes, last_contacted_at, next_follow_up_at, status"
       )
-      .single();
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json(
@@ -114,6 +119,7 @@ export async function PATCH(request: Request) {
       );
     }
 
+    if (!data) return NextResponse.json({ message: "The lead is unavailable for that update." }, { status: 409 });
     return NextResponse.json({
       lead: {
         followUpNotes: data.follow_up_notes ?? "",
@@ -149,30 +155,10 @@ function getNextFollowUpAt(
   requestedValue: string | null | undefined,
   now: Date
 ) {
-  if (action === "closed" || action === "lost" || action === "quote-requested") {
-    return null;
-  }
-
-  if (requestedValue) {
-    const parsed = new Date(requestedValue);
-    if (Number.isFinite(parsed.getTime())) {
-      return parsed.toISOString();
-    }
-  }
-
-  if (action === "report-sent") {
-    return addHours(now, 24).toISOString();
-  }
-
-  if (action === "contacted") {
-    return addDays(now, 3).toISOString();
-  }
-
-  if (action === "first-follow-up-due") {
-    return addHours(now, 24).toISOString();
-  }
-
-  return null;
+  if (action === "closed" || action === "lost") return null;
+  if (action === "first-follow-up-due") return requestedValue ?? new Date(now.getTime() + 24 * 3_600_000).toISOString();
+  // Logging an interaction must not move or clear the team's saved reminder.
+  return undefined;
 }
 
 function shouldStampContactDate(action: FollowUpAction) {
@@ -183,12 +169,4 @@ function shouldStampContactDate(action: FollowUpAction) {
     action === "closed" ||
     action === "lost"
   );
-}
-
-function addHours(base: Date, hours: number) {
-  return new Date(base.getTime() + hours * 60 * 60 * 1000);
-}
-
-function addDays(base: Date, days: number) {
-  return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
 }

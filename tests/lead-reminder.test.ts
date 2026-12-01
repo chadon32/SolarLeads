@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fromPhoenixInput, reminderAgenda, toPhoenixInput } from "../src/lib/lead-reminder";
+import { fromPhoenixInput, reminderAgenda, reminderPreset, toPhoenixInput } from "../src/lib/lead-reminder";
 import type { LeadStatus } from "../src/lib/lead-status";
 import type { ContactRequest } from "../src/lib/dashboard-contact";
 
@@ -10,6 +10,15 @@ test("Phoenix inputs round-trip regardless of device time zone and invalid dates
   }
   assert.equal(fromPhoenixInput("2027-07-01T22:45"), "2027-07-02T05:45:00.000Z");
   for (const bad of ["", "2027-02-29T10:30", "2027-11-01T24:00"]) assert.equal(fromPhoenixInput(bad), null);
+});
+
+test("reminder suggestions use Phoenix civil days, including weekends, year-end and midnight", () => {
+  assert.equal(reminderPreset("hour", new Date("2027-01-01T06:15:00Z")), "2027-01-01T00:15");
+  assert.equal(reminderPreset("weekday", new Date("2027-01-01T06:15:00Z")), "2027-01-01T09:00");
+  for (const utc of ["2027-01-01T22:00:00Z", "2027-01-02T23:00:00Z", "2027-01-03T23:00:00Z"]) {
+    assert.equal(reminderPreset("weekday", new Date(utc)), "2027-01-04T09:00");
+  }
+  assert.equal(reminderPreset("hour", new Date(NaN)), "");
 });
 
 test("the agenda sorts saved dates, groups by Phoenix midnight and excludes non-actionable records", () => {

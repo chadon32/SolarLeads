@@ -16,6 +16,8 @@ On the homeowner's receipt, Invite a neighbor shares the public start page, neve
 
 After a conversation, open the lead's **Next follow-up reminder** and choose a date and time in Phoenix. The date is shared with the installer workspace via the existing `next_follow_up_at` column. Saving or clearing a reminder does not change the sales stage or delivery queue, contact the homeowner, reserve an appointment, or create a device notification. **Dashboard > Follow-ups > Follow-up reminders** shows due and upcoming dates for open opted-in leads across all loaded submissions. Opening an older reminder widens the pipeline period if needed. Refresh for current due labels. After a conflicting change, reload before editing again.
 
+The installer drawer and lead pipeline share the same reminder editor. **In one hour** and **Next weekday at 9 AM** fill a draft in Phoenix time; only **Save reminder** writes it. Next weekday means the following Monday-Friday, not a holiday calendar. Logging contact in the installer drawer preserves a scheduled reminder and does not mark a queued email as delivered. Marking the follow-up closed or lost clears its reminder.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.

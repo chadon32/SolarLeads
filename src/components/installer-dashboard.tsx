@@ -4,7 +4,9 @@ import type { MouseEvent, ReactNode } from "react";
 import {
   startTransition,
   useDeferredValue,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -22,6 +24,8 @@ import {
 import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import type { LeadScoreLabel } from "@/lib/lead-scoring";
+import type { ContactRequest } from "@/lib/dashboard-contact";
+import { ReminderEditor } from "./dashboard-reminders";
 
 export type InstallerLeadStatus =
   | "new"
@@ -52,7 +56,6 @@ export type InstallerFollowUpStep = {
 type FollowUpAction =
   | "report-sent"
   | "contacted"
-  | "first-follow-up-due"
   | "quote-requested"
   | "closed"
   | "lost";
@@ -74,7 +77,8 @@ export type InstallerLead = {
   monthlyBill: number;
   name: string;
   notes: string;
-  nextFollowUpAt: string | null;
+  nextFollowUpAt?: string | null;
+  contact: { request: ContactRequest };
   panelCount: number;
   pdfDownloaded: boolean;
   pdfGenerated: boolean;
@@ -152,9 +156,7 @@ export function InstallerDashboard({
   stats,
 }: InstallerDashboardProps) {
   const [leadItems, setLeadItems] = useState(leads);
-  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(
-    leads[0]?.id ?? null
-  );
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [leadScoreFilter, setLeadScoreFilter] = useState("all");
   const [cityFilter, setCityFilter] = useState("all");
@@ -173,7 +175,6 @@ export function InstallerDashboard({
   );
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [followUpNoteDrafts, setFollowUpNoteDrafts] = useState<Record<string, string>>({});
-  const [followUpDateDrafts, setFollowUpDateDrafts] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState("");
   const deferredSearch = useDeferredValue(search);
 
@@ -235,10 +236,7 @@ export function InstallerDashboard({
     statusFilter,
   ]);
 
-  const selectedLead =
-    leadItems.find((lead) => lead.id === selectedLeadId) ??
-    filteredLeads[0] ??
-    null;
+  const selectedLead = leadItems.find((lead) => lead.id === selectedLeadId);
 
   const handlePdfDownload = (lead: InstallerLead) => {
     if (pdfUnavailableIds.has(lead.id)) {
@@ -326,30 +324,11 @@ export function InstallerDashboard({
   const updateFollowUp = async (
     lead: InstallerLead,
     action: FollowUpAction,
-    options: { nextFollowUpAt?: string | null } = {}
   ) => {
-    const previousLead = lead;
     setActionError("");
     const followUpNotes = followUpNoteDrafts[lead.id] ?? lead.followUpNotes;
-    let scheduledSteps: InstallerFollowUpStep[] | undefined;
 
     setSavingFollowUpIds((current) => new Set(current).add(lead.id));
-
-    if (action === "first-follow-up-due") {
-      const sequenceResponse = await fetch("/api/follow-ups", {
-        credentials: "same-origin",
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ leadId: lead.id }),
-      }).catch(() => null);
-
-      if (sequenceResponse?.ok) {
-        const sequencePayload = (await sequenceResponse.json().catch(() => ({}))) as {
-          steps?: InstallerFollowUpStep[];
-        };
-        scheduledSteps = sequencePayload.steps;
-      }
-    }
 
     try {
       const response = await fetch("/api/leads/follow-up", {
@@ -360,7 +339,6 @@ export function InstallerDashboard({
           action,
           followUpNotes,
           leadId: lead.id,
-          nextFollowUpAt: options.nextFollowUpAt,
         }),
       });
 
@@ -377,7 +355,8 @@ export function InstallerDashboard({
           status?: string | null;
         };
       };
-      const nextStatus = normalizeInstallerStatus(payload.lead?.status);
+      if (!payload.lead) throw new Error("Refresh the workspace to check the saved update.");
+      const nextStatus = normalizeInstallerStatus(payload.lead.status);
 
       setLeadItems((current) =>
         current.map((item) =>
@@ -385,30 +364,15 @@ export function InstallerDashboard({
             ? {
                 ...item,
                 followUpNotes: payload.lead?.followUpNotes ?? followUpNotes,
-                followUpSteps:
-                  scheduledSteps ??
-                  getUpdatedFollowUpSteps(
-                    item.followUpSteps,
-                    action,
-                    payload.lead?.nextFollowUpAt ?? options.nextFollowUpAt
-                  ),
-                followUpStatus:
-                  payload.lead?.followUpStatus ?? getFollowUpActionLabel(action),
-                lastContactedAt:
-                  payload.lead?.lastContactedAt ?? getStampedContactDate(action, item),
-                nextFollowUpAt:
-                  payload.lead?.nextFollowUpAt ??
-                  options.nextFollowUpAt ??
-                  getDefaultNextFollowUp(action),
+                followUpStatus: payload.lead?.followUpStatus ?? item.followUpStatus,
+                lastContactedAt: payload.lead?.lastContactedAt ?? item.lastContactedAt,
+                nextFollowUpAt: action === "closed" || action === "lost" ? null : item.nextFollowUpAt,
                 status: nextStatus ?? item.status,
               }
             : item
         )
       );
     } catch (error) {
-      setLeadItems((current) =>
-        current.map((item) => (item.id === lead.id ? previousLead : item))
-      );
       setActionError(
         error instanceof Error ? error.message : "Unable to update follow-up."
       );
@@ -743,10 +707,6 @@ export function InstallerDashboard({
       {selectedLead ? (
         <LeadDrawer
           automationConnected={automationConnected}
-          followUpDateDraft={
-            followUpDateDrafts[selectedLead.id] ??
-            formatDateTimeInputValue(selectedLead.nextFollowUpAt)
-          }
           followUpNoteDraft={
             followUpNoteDrafts[selectedLead.id] ?? selectedLead.followUpNotes
           }
@@ -754,20 +714,9 @@ export function InstallerDashboard({
           noteDraft={noteDrafts[selectedLead.id] ?? selectedLead.notes}
           onClose={() => setSelectedLeadId(null)}
           onDownloadPdf={() => handlePdfDownload(selectedLead)}
-          onFollowUpAction={(action) =>
-            void updateFollowUp(selectedLead, action, {
-              nextFollowUpAt:
-                action === "first-follow-up-due"
-                  ? followUpDateDrafts[selectedLead.id]
-                  : undefined,
-            })
-          }
-          onFollowUpDateChange={(value) =>
-            setFollowUpDateDrafts((current) => ({
-              ...current,
-              [selectedLead.id]: value,
-            }))
-          }
+          onFollowUpAction={action => void updateFollowUp(selectedLead, action)}
+          onReminderSaved={(id, at) => setLeadItems(items =>
+            items.map(item => item.id === id ? { ...item, nextFollowUpAt: at } : item))}
           onFollowUpNoteChange={(notes) =>
             setFollowUpNoteDrafts((current) => ({
               ...current,
@@ -790,14 +739,13 @@ export function InstallerDashboard({
 
 function LeadDrawer({
   automationConnected,
-  followUpDateDraft,
   followUpNoteDraft,
   lead,
   noteDraft,
   onClose,
   onDownloadPdf,
   onFollowUpAction,
-  onFollowUpDateChange,
+  onReminderSaved,
   onFollowUpNoteChange,
   onNoteChange,
   onSaveNotes,
@@ -807,14 +755,13 @@ function LeadDrawer({
   savingNotes,
 }: {
   automationConnected: boolean;
-  followUpDateDraft: string;
   followUpNoteDraft: string;
   lead: InstallerLead;
   noteDraft: string;
   onClose: () => void;
   onDownloadPdf: () => void;
   onFollowUpAction: (action: FollowUpAction) => void;
-  onFollowUpDateChange: (value: string) => void;
+  onReminderSaved: (id: string, at: string | null) => void;
   onFollowUpNoteChange: (notes: string) => void;
   onNoteChange: (notes: string) => void;
   onSaveNotes: () => void;
@@ -823,8 +770,16 @@ function LeadDrawer({
   savingFollowUp: boolean;
   savingNotes: boolean;
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 bg-black/42 backdrop-blur-sm">
+    <dialog ref={dialogRef} aria-labelledby="installer-lead-heading"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 text-white backdrop:bg-black/45 backdrop:backdrop-blur-sm">
       <aside className="ml-auto flex h-full w-full max-w-[30rem] flex-col border-l border-white/10 bg-[#08111d]/96 shadow-[-24px_0_80px_rgba(0,0,0,0.38)]">
         <div className="border-b border-white/10 p-5">
           <div className="flex items-start justify-between gap-4">
@@ -832,7 +787,7 @@ function LeadDrawer({
               <p className="text-xs font-semibold uppercase tracking-[0.3em] text-cyan-300">
                 Lead detail
               </p>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">
+              <h2 id="installer-lead-heading" className="mt-2 text-2xl font-semibold tracking-tight text-white">
                 {lead.name}
               </h2>
             </div>
@@ -964,27 +919,7 @@ function LeadDrawer({
               />
             </div>
 
-            <div className="mt-4 rounded-[1rem] border border-white/10 bg-slate-950/35 p-3">
-              <label className="text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                Schedule follow-up
-              </label>
-              <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
-                <input
-                  type="datetime-local"
-                  value={followUpDateDraft}
-                  onChange={(event) => onFollowUpDateChange(event.target.value)}
-                  className="min-w-0 rounded-full border border-white/10 bg-slate-950/45 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-cyan-300/35"
-                />
-                <button
-                  type="button"
-                  disabled={savingFollowUp}
-                  onClick={() => onFollowUpAction("first-follow-up-due")}
-                  className="rounded-full bg-cyan-300 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {savingFollowUp ? "Saving" : "Schedule"}
-                </button>
-              </div>
-            </div>
+            <ReminderEditor key={lead.id} lead={lead} onSaved={onReminderSaved} />
 
             <label className="mt-4 block">
               <span className="text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-slate-500">
@@ -1071,7 +1006,7 @@ function LeadDrawer({
           </section>
         </div>
       </aside>
-    </div>
+    </dialog>
   );
 }
 
@@ -1367,17 +1302,6 @@ function formatOptionalDate(value?: string | null) {
   }).format(date);
 }
 
-function formatDateTimeInputValue(value?: string | null) {
-  const date = value ? new Date(value) : addHours(new Date(), 24);
-
-  if (!Number.isFinite(date.getTime())) {
-    return "";
-  }
-
-  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
-}
-
 function formatMoney(value: number) {
   return new Intl.NumberFormat("en-US", {
     currency: "USD",
@@ -1463,41 +1387,6 @@ function normalizeFollowUpStatus(value?: string | null): InstallerFollowUpStatus
   return "Not started";
 }
 
-function getFollowUpActionLabel(action: FollowUpAction): InstallerFollowUpStatus {
-  const labels: Record<FollowUpAction, InstallerFollowUpStatus> = {
-    "first-follow-up-due": "First follow-up due",
-    "quote-requested": "Quote requested",
-    "report-sent": "Report sent",
-    closed: "Closed",
-    contacted: "Contacted",
-    lost: "Lost",
-  };
-
-  return labels[action];
-}
-
-function getDefaultNextFollowUp(action: FollowUpAction) {
-  if (action === "report-sent" || action === "first-follow-up-due") {
-    return addHours(new Date(), 24).toISOString();
-  }
-
-  if (action === "contacted") {
-    return addDays(new Date(), 3).toISOString();
-  }
-
-  return null;
-}
-
-function getStampedContactDate(action: FollowUpAction, lead: InstallerLead) {
-  return action === "report-sent" ||
-    action === "contacted" ||
-    action === "quote-requested" ||
-    action === "closed" ||
-    action === "lost"
-    ? new Date().toISOString()
-    : lead.lastContactedAt;
-}
-
 function getRecommendedSequence(lead: InstallerLead) {
   const steps = [
     { stepOrder: 1, timing: "Immediately", title: "Report ready email" },
@@ -1518,51 +1407,6 @@ function getRecommendedSequence(lead: InstallerLead) {
   });
 }
 
-function getUpdatedFollowUpSteps(
-  steps: InstallerFollowUpStep[],
-  action: FollowUpAction,
-  nextFollowUpAt?: string | null
-) {
-  if (
-    action !== "report-sent" &&
-    action !== "first-follow-up-due" &&
-    action !== "contacted"
-  ) {
-    return steps;
-  }
-
-  const now = new Date().toISOString();
-  const stepOrder =
-    action === "report-sent" ? 1 : action === "contacted" ? 2 : 2;
-  const title =
-    stepOrder === 1
-      ? "Report ready email"
-      : action === "contacted"
-        ? "24-hour follow-up"
-        : "24-hour follow-up";
-  const status = action === "first-follow-up-due" ? "queued" : "sent";
-  const existing = steps.find((step) => step.stepOrder === stepOrder);
-  const updatedStep: InstallerFollowUpStep = {
-    channel: existing?.channel ?? (stepOrder === 2 ? "manual" : "email"),
-    deliveryMessage:
-      action === "first-follow-up-due"
-        ? existing?.deliveryMessage ?? null
-        : "Updated manually in installer dashboard.",
-    processedAt: action === "first-follow-up-due" ? existing?.processedAt ?? null : now,
-    scheduledFor:
-      nextFollowUpAt ??
-      existing?.scheduledFor ??
-      (stepOrder === 2 ? addHours(new Date(), 24).toISOString() : now),
-    status,
-    stepOrder,
-    title,
-  };
-
-  return [...steps.filter((step) => step.stepOrder !== stepOrder), updatedStep].sort(
-    (a, b) => a.stepOrder - b.stepOrder
-  );
-}
-
 function getSequenceStatusLabel(status?: string | null) {
   const normalized = (status ?? "").trim().toLowerCase();
   if (normalized === "sent") return "sent";
@@ -1570,13 +1414,5 @@ function getSequenceStatusLabel(status?: string | null) {
   if (normalized === "skipped") return "skipped";
   if (normalized === "scheduled") return "scheduled";
   if (normalized === "queued") return "queued";
-  return "pending";
-}
-
-function addHours(base: Date, hours: number) {
-  return new Date(base.getTime() + hours * 60 * 60 * 1000);
-}
-
-function addDays(base: Date, days: number) {
-  return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+  return normalized || "Not queued";
 }
