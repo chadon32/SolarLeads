@@ -1,6 +1,65 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "playwright/test";
 
+test("installer triages due reminders, clears and reschedules a team task without sending outreach", async ({ page, isMobile }) => {
+  await page.goto("/dashboard/installer");
+  await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");
+  await page.getByRole("button", { name: "Start secure session" }).click();
+  const due = page.getByRole("button", { name: /^Reminders due by tonight/ });
+  const none = page.getByRole("button", { name: /^No reminder set/ });
+  const table = page.getByRole("table", { name: "Installer records" });
+  const rows = table.locator("tbody tr");
+  const drawer = page.getByRole("dialog");
+  const search = page.getByRole("textbox", { name: "Search records" });
+  const writes: string[] = [];
+  page.on("request", r => {
+    if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(new URL(r.url()).pathname);
+  });
+  // Keep this fixture independent of tests that visit the same seeded lead later.
+  const updates: { at: string | null; expected: string | null; leadId: string }[] = [];
+  await page.route("**/api/leads/reminder", route => {
+    const body = route.request().postDataJSON();
+    updates.push(body);
+    return route.fulfill({ json: { at: body.at, updatedAt: new Date().toISOString() } });
+  });
+  await due.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("QA Homeowner 19");
+  await expect(rows.first().getByText(/Due now.*Phoenix/)).toBeVisible();
+  if (isMobile) expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  const csv = await readFile((await (await download).path())!, "utf8");
+  expect(csv.trim().split(/\r?\n/)).toHaveLength(2);
+  expect(csv).toContain("QA Homeowner 19");
+  await rows.first().getByRole("button", { name: "View lead" }).click();
+  await drawer.getByRole("button", { name: "Clear reminder" }).click();
+  await expect(drawer.getByText("Reminder cleared.")).toBeVisible();
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("No known reminders due by tonight.")).toBeVisible();
+  await none.click();
+  await expect(due).toHaveAttribute("aria-pressed", "false");
+  await search.fill("QA Homeowner 19");
+  await expect(rows).toHaveCount(1);
+  await rows.first().getByRole("button", { name: "View lead" }).click();
+  await drawer.getByRole("button", { name: "Next weekday at 9 AM" }).click();
+  await drawer.getByRole("button", { name: "Save reminder" }).click();
+  await expect(drawer.getByText("Reminder saved.")).toBeVisible();
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(none).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("combobox", { name: /Installer worklist/ }).selectOption("report");
+  await expect(due).toHaveCount(0);
+  await expect(none).toHaveCount(0);
+  expect(writes).toEqual(["/api/leads/reminder", "/api/leads/reminder"]);
+  expect(updates.map(x => x.leadId)).toEqual(Array(2).fill("00000000-0000-4000-8000-000000000019"));
+  expect(updates[0].at).toBeNull();
+  expect(updates[1].expected).toBeNull();
+  expect(Date.parse(updates[1].at!)).toBeGreaterThan(Date.now());
+});
+
 test("installer finds the oldest open homeowner note, reads its context and exports the filtered list without sending outreach", async ({ page, isMobile }) => {
   await page.goto("/dashboard/installer");
   await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");

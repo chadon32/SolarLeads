@@ -24,6 +24,13 @@ The installer drawer and lead pipeline share the same reminder editor. **In one 
 
 In the installer workspace, choose **Open requests with homeowner notes** to see open, opted-in requests that include an actual homeowner message, oldest submissions first. Ownership and timeline alone do not qualify. Open **View lead** to read the homeowner's original words alongside their preferred contact method. Opening a record does not mark a message read, log contact, or schedule outreach. The displayed order also applies to filtered CSV exports; the note text itself is not exported. On phones, the table shows name, stage, and actions; the drawer holds the remaining details.
 
+Two focus buttons help plan a shift in **Installer dashboard > Installer requests**:
+
+- **Reminders due by tonight** includes overdue reminders and the rest of today's Phoenix reminders, earliest first. On a phone, the due time appears under the homeowner's name.
+- **No reminder set** shows open requests with a confirmed empty reminder, oldest submission first. Missing or unreadable reminder data is excluded and counted separately. Open **View lead** to set a reminder.
+
+Only one focus button applies at a time. Search and other filters narrow that list, and CSV exports only the resulting rows. Clock labels update while this tab is open; refresh to load another teammate's edits. Neither view sends outreach.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.

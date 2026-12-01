@@ -29,6 +29,7 @@ import { LEAD_STATUS_OPTIONS, normalizeLeadStatus } from "@/lib/lead-status";
 import type { LeadScoreLabel } from "@/lib/lead-scoring";
 import { installerContactAction, type readDashboardContact } from "@/lib/dashboard-contact";
 import { ReminderEditor } from "./dashboard-reminders";
+import { installerReminderQueues, savedReminderLabel } from "@/lib/lead-reminder";
 
 export type InstallerLeadStatus = InstallerStage;
 
@@ -90,6 +91,7 @@ export type InstallerLead = {
 };
 
 type InstallerDashboardProps = {
+  asOf: string;
   automationConnected: boolean;
   leads: InstallerLead[];
 };
@@ -136,12 +138,23 @@ function getDashboardAuthHeaders(
 }
 
 export function InstallerDashboard({
+  asOf,
   automationConnected,
   leads,
 }: InstallerDashboardProps) {
   const [leadItems, setLeadItems] = useState(leads);
   const [worklist, setWorklist] = useState<InstallerWorklist>("requested");
-  const [withNotes, setWithNotes] = useState(false);
+  const [focus, setFocus] = useState<"all" | "notes" | "due" | "unscheduled">("all");
+  const [clock, setClock] = useState(asOf);
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) setClock(new Date().toISOString()); };
+    const timer = window.setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, []);
+  const reminders = useMemo(() => installerReminderQueues(leadItems, clock), [leadItems, clock]);
+  const dueRows = useMemo(() => new Map(reminders.due.map(item => [item.lead.id, item])), [reminders]);
+  const dueLeads = useMemo(() => reminders.due.map(item => item.lead), [reminders]);
   const conversations = useMemo(() => installerConversationQueue(leadItems), [leadItems]);
   const stats = useMemo(() => installerSummary(leadItems), [leadItems]);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
@@ -170,11 +183,13 @@ export function InstallerDashboard({
     [leadItems]
   );
 
+  const focusedLeads = worklist !== "requested" || focus === "all" ? leadItems : focus === "notes" ? conversations :
+    focus === "unscheduled" ? reminders.unscheduled : dueLeads;
+  const focusedTotal = focus === "all" || worklist !== "requested" ? stats.counts[worklist] : focusedLeads.length;
   const filteredLeads = useMemo(() => {
     const query = deferredSearch.trim().toLowerCase();
 
-    const candidates = withNotes && worklist === "requested" ? conversations : leadItems;
-    return candidates.filter((lead) => {
+    return focusedLeads.filter((lead) => {
       if (installerWorklist(lead) !== worklist) return false;
       if (
         query &&
@@ -216,20 +231,18 @@ export function InstallerDashboard({
     cityFilter,
     dateFilter,
     deferredSearch,
-    leadItems,
+    focusedLeads,
     leadScoreFilter,
     savingsFilter,
     solarScoreFilter,
     statusFilter,
     worklist,
-    withNotes,
-    conversations,
   ]);
 
   const selectedLead = leadItems.find((lead) => lead.id === selectedLeadId);
 
   function resetFilters() {
-    setWithNotes(false);
+    setFocus("all");
     setSearch("");
     setLeadScoreFilter("all");
     setCityFilter("all");
@@ -502,15 +515,24 @@ export function InstallerDashboard({
                 value: key, label: item.label + " (" + stats.counts[key as InstallerWorklist] + ")",
               }))} />
             <p className="text-sm leading-6 text-slate-300" role="status">
-              {WORKLISTS[worklist].description} Showing {filteredLeads.length} of {withNotes ? conversations.length : stats.counts[worklist]}.
+              {WORKLISTS[worklist].description} Showing {filteredLeads.length} of {focusedTotal}.
             </p>
           </div>
-          {worklist === "requested" && <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button type="button" aria-pressed={withNotes} aria-controls="installer-records" onClick={() => setWithNotes(value => !value)}
+          {worklist === "requested" && <div role="group" aria-label="Focus on open installer requests" className="mb-3 flex flex-wrap items-center gap-2">
+            {([
+              ["notes", "Open requests with homeowner notes", conversations.length],
+              ["due", "Reminders due by tonight", reminders.due.length],
+              ["unscheduled", "No reminder set", reminders.unscheduled.length],
+            ] as const).map(([key, label, count]) => <button key={key} type="button" aria-pressed={focus === key} aria-controls="installer-records"
+              onClick={() => setFocus(current => current === key ? "all" : key)}
               className="min-h-11 rounded-full border border-white/15 px-4 text-sm font-semibold text-slate-200 hover:border-cyan-200 focus-visible:outline-cyan-200 aria-pressed:border-cyan-200 aria-pressed:bg-cyan-100 aria-pressed:text-slate-950">
-              Open requests with homeowner notes ({conversations.length})
-            </button>
-            {withNotes && <p className="text-xs leading-5 text-slate-300">Oldest submissions first. A note does not mean a reply is overdue.</p>}
+              {label} ({count})
+            </button>)}
+            {focus === "notes" && <p className="basis-full text-xs leading-5 text-slate-300">Oldest submissions first. A note does not mean a reply is overdue.</p>}
+            {focus === "due" && <p className="basis-full text-xs leading-5 text-slate-300">Overdue reminders and those due before midnight in Phoenix, earliest first. These are team tasks, not appointments.</p>}
+            {focus === "unscheduled" && <p className="basis-full text-xs leading-5 text-slate-300">Open requests with no saved team reminder, oldest submission first. Open a record to schedule one.</p>}
+            {(focus === "due" || focus === "unscheduled") && reminders.unavailable > 0 &&
+              <p className="basis-full text-xs text-amber-100">Open requests excluded because their reminder data is unavailable: {reminders.unavailable}.</p>}
           </div>}
           <div className="grid grid-cols-2 gap-2 xl:grid-cols-[minmax(16rem,1.4fr)_repeat(6,minmax(8rem,1fr))]">
             <label className="col-span-2 flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-slate-950/55 px-3 text-sm text-slate-300 xl:col-span-1">
@@ -603,7 +625,11 @@ export function InstallerDashboard({
                     onClick={() => setSelectedLeadId(lead.id)}
                     className="cursor-pointer bg-white/[0.025] transition hover:bg-cyan-300/8"
                   >
-                    <td data-compact="" className="px-2 py-3 font-semibold text-white [overflow-wrap:anywhere] md:px-3">{lead.name}</td>
+                    <td data-compact="" className="px-2 py-3 font-semibold text-white [overflow-wrap:anywhere] md:px-3">{lead.name}
+                      {focus === "due" && <span className="mt-1 block text-xs font-normal text-cyan-100">
+                        {dueRows.get(lead.id)?.group} · {savedReminderLabel(lead.nextFollowUpAt)}
+                      </span>}
+                    </td>
                     <td className="max-w-[18rem] truncate px-3 py-3 text-slate-300">
                       {formatDisplayAddress(lead.address)}
                     </td>
@@ -636,7 +662,7 @@ export function InstallerDashboard({
                       <FollowUpStatusBadge status={lead.followUpStatus} />
                     </td>
                     <td className="px-3 py-3 text-slate-400">
-                      {formatOptionalDate(lead.nextFollowUpAt)}
+                      {savedReminderLabel(lead.nextFollowUpAt)}
                     </td>
                     <td className="px-3 py-3 text-slate-400">
                       {formatDate(lead.createdAt)}
@@ -690,7 +716,9 @@ export function InstallerDashboard({
               <div className="grid min-h-52 place-items-center bg-slate-950/38 px-6 py-12 text-center">
                 <div>
                   <p className="text-lg font-semibold text-white">
-                    {withNotes && !conversations.length ? "No open installer requests have a homeowner note yet." :
+                    {focus === "notes" && !focusedTotal ? "No open installer requests have a homeowner note yet." :
+                      focus === "due" && !focusedTotal ? "No known reminders due by tonight." :
+                      focus === "unscheduled" && !focusedTotal ? "No requests to schedule among the open records with available reminder data." :
                       stats.counts[worklist] ? "No records match these filters." : "No records in this worklist yet."}
                   </p>
                   {stats.counts[worklist] > 0 && <button type="button" onClick={resetFilters}
@@ -879,7 +907,7 @@ function LeadDrawer({
               />
               <DrawerMetric
                 label="Next follow-up"
-                value={formatOptionalDate(lead.nextFollowUpAt)}
+                value={savedReminderLabel(lead.nextFollowUpAt)}
               />
             </div>
 

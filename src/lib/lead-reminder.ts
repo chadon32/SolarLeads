@@ -4,7 +4,7 @@ import { visitTimes } from "./site-visit-calendar";
 
 export type ReminderCandidate = {
   id: string;
-  status: LeadStatus;
+  status: LeadStatus | "unrecorded";
   contact: { request: ContactRequest };
   nextFollowUpAt?: string | null;
 };
@@ -33,7 +33,14 @@ export function reminderPreset(kind: "hour" | "weekday", now: Date) {
 }
 
 const dateLabel = new Intl.DateTimeFormat("en-US", { timeZone: "America/Phoenix", dateStyle: "medium", timeStyle: "short" });
-export const reminderLabel = (instant: string) => dateLabel.format(new Date(instant));
+export function reminderLabel(instant: string) {
+  return Number.isFinite(Date.parse(instant)) ? dateLabel.format(new Date(instant)) : "Date unavailable";
+}
+
+export function savedReminderLabel(at?: string | null) {
+  if (at === null) return "Not set";
+  return at && Number.isFinite(Date.parse(at)) ? reminderLabel(at) + " (Phoenix)" : "Date unavailable";
+}
 
 export function reminderAgenda<T extends ReminderCandidate>(leads: readonly T[], asOf: string) {
   const now = Date.parse(asOf);
@@ -46,4 +53,18 @@ export function reminderAgenda<T extends ReminderCandidate>(leads: readonly T[],
     const group = timestamp <= now ? "Due now" : toPhoenixInput(at).startsWith(today) ? "Later today" : "Upcoming";
     return [{ lead, at, timestamp, group }];
   }).sort((a, b) => a.timestamp - b.timestamp || a.lead.id.localeCompare(b.lead.id));
+}
+
+/** A missing storage column is not evidence that a homeowner has no reminder. */
+export function installerReminderQueues<T extends ReminderCandidate & { createdAt: string }>(leads: readonly T[], asOf: string) {
+  const eligible = leads.filter(eligibleForReminder);
+  const due = reminderAgenda(eligible, asOf).filter(item => item.group !== "Upcoming");
+  const submitted = (lead: T) => {
+    const time = Date.parse(lead.createdAt);
+    return Number.isFinite(time) ? time : Infinity;
+  };
+  const unscheduled = eligible.filter(lead => lead.nextFollowUpAt === null)
+    .sort((a, b) => submitted(a) - submitted(b) || a.id.localeCompare(b.id));
+  const unavailable = eligible.filter(lead => lead.nextFollowUpAt !== null && !Number.isFinite(Date.parse(lead.nextFollowUpAt ?? ""))).length;
+  return { due, unscheduled, unavailable };
 }
