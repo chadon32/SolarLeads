@@ -53,6 +53,12 @@ import { enforceRateLimit } from "@/lib/rate-limit";
 import { isArizonaHome } from "@/lib/arizona-address";
 import { verifyUtilityBillUploadClaim } from "@/lib/utility-bill-claims";
 import { sendFourfoldConversion } from "@/lib/fourfold-attribution";
+import { normalizeFourfoldAttributionKey } from "@/lib/attribution";
+import { queueFourfoldOutcome } from "@/lib/fourfold-outcomes";
+import {
+  markFourfoldConversionAttempt,
+  queueFourfoldConversion,
+} from "@/lib/fourfold-replay";
 import { BATTERY_OPTIONS } from "@/lib/batteries";
 import {
   INVERTER_OPTIONS,
@@ -274,6 +280,7 @@ export async function POST(request: Request) {
     const address = body.address?.trim();
     const normalizedAddress = normalizeAddress(address);
     const quoteRequested = body.installerContactConsent === true;
+    const fourfoldAttributionKey = normalizeFourfoldAttributionKey(body.utm_id);
     const preferredContactMethod = quoteRequested
       ? toNullableText(body.preferredContactMethod)
       : null;
@@ -545,6 +552,10 @@ export async function POST(request: Request) {
       quote_notes: quoteNotes,
       quote_requested: quoteRequested,
       quote_requested_at: quoteRequested ? new Date().toISOString() : null,
+      // Non-sensitive repair marker: only an explicit consultation opt-in is
+      // eligible for Fourfold, and historic report-only rows stay excluded.
+      fourfold_eligible_at: quoteRequested ? now : null,
+      fourfold_attribution_key: quoteRequested ? fourfoldAttributionKey : null,
       referral_code: referralCode,
       referred_by: referredBy,
       report_snapshot: reportSnapshot,
@@ -625,18 +636,46 @@ export async function POST(request: Request) {
 
     await saveConsentEvent(supabase, data.id, consent);
 
-    // This is a best-effort, disabled-by-default attribution signal. It runs
-    // immediately after the lead is persisted and carries opaque IDs plus a
-    // timestamp; an unavailable provider must never block the report flow.
-    const fourfoldResult = await sendFourfoldConversion({
-      eventId: data.id,
-      timestamp: now,
-      utmId: body.utm_id,
-    });
-    if (fourfoldResult.status === "failed") {
-      console.warn("[fourfold-attribution] delivery failed", {
-        reason: fourfoldResult.reason,
+    if (quoteRequested) {
+      // Persist an ID-only replay cursor before attempting immediate delivery.
+      // The Fourfold payload never contains contact, property, bill, report or
+      // consent fields; the accepted lead response remains independent of it.
+      await queueFourfoldConversion(supabase, {
+        eventId: data.id,
+        occurredAt: now,
+        eligibleAt: now,
+        attributionKey: fourfoldAttributionKey,
+        leadId: data.id,
       });
+      // Keep the pull ledger separate from the legacy push cursor. A missing
+      // relay table or transient write must never change the accepted lead;
+      // the eligible marker on this new row lets the protected GET route
+      // repair the event later without scanning historical report saves.
+      await queueFourfoldOutcome(supabase, {
+        eventId: data.id,
+        leadId: data.id,
+        occurredAt: now,
+        attributionKey: fourfoldAttributionKey,
+      });
+
+      // Try the accepted consultation now for low-latency reporting. If
+      // Fourfold is unavailable or disabled, the persisted cursor remains
+      // replayable by the scheduled worker and this lead response succeeds.
+      const fourfoldResult = await sendFourfoldConversion({
+        eventId: data.id,
+        timestamp: now,
+        utmId: fourfoldAttributionKey,
+      });
+      await markFourfoldConversionAttempt({
+        supabase,
+        leadId: data.id,
+        result: fourfoldResult,
+      });
+      if (fourfoldResult.status === "failed") {
+        console.warn("[fourfold-attribution] delivery failed", {
+          reason: fourfoldResult.reason,
+        });
+      }
     }
 
     const finalizedUtilityBillPath =

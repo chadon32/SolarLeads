@@ -4,7 +4,7 @@
 const FOURFOLD_CONTENT_ID_PATTERN =
   "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const FOURFOLD_ATTRIBUTION_KEY_PATTERN = new RegExp(
-  `^solarai-(?:threads|instagram|facebook|youtube|x)-${FOURFOLD_CONTENT_ID_PATTERN}$`,
+  `^(?:solarai-(?:threads|instagram|facebook|youtube|x|tiktok)-${FOURFOLD_CONTENT_ID_PATTERN}|bio-solarai-(?:threads|instagram|facebook|x)-[0-9a-f]{16})$`,
   "i"
 );
 
