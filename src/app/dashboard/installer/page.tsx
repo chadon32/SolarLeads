@@ -5,20 +5,19 @@ import {
   type InstallerFollowUpStatus,
   type InstallerFollowUpStep,
   type InstallerLead,
-  type InstallerLeadStatus,
 } from "@/components/installer-dashboard";
 import {
   calculateLeadScore,
   normalizeLeadScoreLabel,
 } from "@/lib/lead-scoring";
 import { APP_NAME } from "@/lib/brand";
+import { normalizeLeadStatus } from "@/lib/lead-status";
 import { readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
 import {
   DASHBOARD_SESSION_COOKIE,
   getDashboardAccessToken,
   verifyDashboardSessionCookie,
 } from "@/lib/dashboard-auth";
-import { buildReportPdfPath } from "@/lib/report-access";
 import { buildSolarReportFromSolarValues } from "@/lib/solar-report";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { fmtAddr } from "@/lib/utils";
@@ -62,6 +61,8 @@ type DashboardLead = {
   name: string;
   next_follow_up_at?: string | null;
   installer_contact_consent?: boolean | null;
+  preferred_contact_method?: string | null;
+  best_time_to_contact?: string | null;
   notes?: string | null;
   panel_count?: number | null;
   pdf_downloaded?: boolean | null;
@@ -109,15 +110,15 @@ export default async function InstallerDashboardPage() {
 
   const supabase = getSupabaseAdminClient();
   const scoredLeadSelect =
-    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, lead_score, lead_score_label, notes, follow_up_status, follow_up_notes, last_contacted_at, pdf_downloaded, pdf_generated, quote_requested, solar_suitability_score, twenty_year_savings, utility_bill_uploaded, status, created_at";
+    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, lead_score, lead_score_label, notes, follow_up_status, follow_up_notes, last_contacted_at, pdf_downloaded, pdf_generated, quote_requested, solar_suitability_score, twenty_year_savings, utility_bill_uploaded, created_at";
   const extendedLeadSelect =
-    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, status, created_at";
+    "id, name, email, phone, address, monthly_bill, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, created_at";
   const baseLeadSelect =
     "id, name, email, phone, address, monthly_bill, estimated_savings, created_at";
 
   const queryLeads = withDashboardContactColumns(async columns => (await supabase
     .from("leads").select(columns).order("created_at", { ascending: false }).limit(250)) as unknown as LeadsQueryResult,
-    ["installer_contact_consent", "next_follow_up_at"]);
+    ["status", "installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "next_follow_up_at"]);
   let leadsResult = await queryLeads(scoredLeadSelect);
   if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(extendedLeadSelect);
   if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(baseLeadSelect);
@@ -160,29 +161,10 @@ export default async function InstallerDashboardPage() {
   const installerLeads = (leads ?? []).map((lead) =>
     mapInstallerLead(lead, followUpsByLeadId.get(lead.id) ?? [])
   );
-  const totalLeads = installerLeads.length;
-  const hotLeads = installerLeads.filter(
-    (lead) =>
-      lead.leadScoreLabel === "Hot Lead" ||
-      lead.leadScoreLabel === "Premium Lead"
-  ).length;
-  const averageSavings = average(installerLeads.map((lead) => lead.annualSavings));
-  const averageSolarScore = average(installerLeads.map((lead) => lead.solarScore));
-  const reportsGenerated = installerLeads.filter((lead) => lead.pdfGenerated).length;
-  const pdfsDownloaded = installerLeads.filter((lead) => lead.pdfDownloaded).length;
-
   return (
     <InstallerDashboard
       automationConnected={isAutomationConnected()}
       leads={installerLeads}
-      stats={{
-        averageSavings,
-        averageSolarScore,
-        hotLeads,
-        pdfsDownloaded,
-        reportsGenerated,
-        totalLeads,
-      }}
     />
   );
 }
@@ -217,7 +199,7 @@ function mapInstallerLead(
     energyOffsetPct: lead.energy_offset_pct ?? report.annualEnergyOffset,
     panelCount: report.panelCount,
     pdfDownloaded: lead.pdf_downloaded,
-    pdfGenerated: lead.pdf_generated ?? true,
+    pdfGenerated: lead.pdf_generated === true,
     phone: lead.phone ?? "",
     quoteRequested: lead.quote_requested,
     solarSuitabilityScore: solarScore,
@@ -246,22 +228,21 @@ function mapInstallerLead(
     followUpStatus: getFollowUpStatus(lead.follow_up_status, followUps),
     followUpSteps: mapFollowUpSteps(followUps),
     id: lead.id,
-    lastContactedAt: lead.last_contacted_at ?? getLastContactedFromFollowUps(followUps),
+    lastContactedAt: lead.last_contacted_at ?? null,
     leadScore,
     leadScoreLabel: normalizeLeadScoreLabel(lead.lead_score_label, leadScore),
     monthlyBill: Number(lead.monthly_bill ?? 0),
     name: lead.name,
     nextFollowUpAt: lead.next_follow_up_at,
-    contact: readDashboardContact(normalizeLeadStatus(lead.status) ? lead.installer_contact_consent : undefined, null),
+    contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
     notes: lead.notes ?? "",
     panelCount: report.panelCount,
     pdfDownloaded: Boolean(lead.pdf_downloaded),
-    pdfGenerated: lead.pdf_generated ?? true,
+    pdfGenerated: lead.pdf_generated === true,
     phone: lead.phone ?? "",
-    reportUrl: buildReportPdfPath(lead.id),
     roiYears: Number(lead.roi_years ?? report.estimatedRoiYears),
     solarScore,
-    status: normalizeLeadStatus(lead.status) ?? getLeadStatusFromFollowUps(followUps),
+    status: normalizeLeadStatus(lead.status) ?? "unrecorded",
     systemSizeKw,
     utilityBillUploaded: Boolean(lead.utility_bill_uploaded),
   };
@@ -360,14 +341,6 @@ function getFollowUpStatus(
   return "Not started";
 }
 
-function getLeadStatusFromFollowUps(followUps: FollowUpRow[]): InstallerLeadStatus {
-  return followUps.some(
-    (followUp) => followUp.status === "sent" || followUp.status === "queued"
-  )
-    ? "contacted"
-    : "new";
-}
-
 function mapFollowUpSteps(followUps: FollowUpRow[]): InstallerFollowUpStep[] {
   return [...followUps]
     .sort((a, b) => Number(a.step_order ?? 0) - Number(b.step_order ?? 0))
@@ -380,15 +353,6 @@ function mapFollowUpSteps(followUps: FollowUpRow[]): InstallerFollowUpStep[] {
       stepOrder: Number(followUp.step_order ?? 0),
       title: followUp.title ?? getDefaultFollowUpTitle(followUp.step_order),
     }));
-}
-
-function getLastContactedFromFollowUps(followUps: FollowUpRow[]) {
-  const processedTimes = followUps
-    .map((followUp) => followUp.processed_at)
-    .filter((value): value is string => Boolean(value))
-    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-
-  return processedTimes[0] ?? null;
 }
 
 function normalizeFollowUpStatus(value?: string | null): InstallerFollowUpStatus {
@@ -434,30 +398,6 @@ function getDefaultFollowUpTitle(stepOrder?: number | null) {
   return "Follow-up";
 }
 
-function normalizeLeadStatus(value?: string | null): InstallerLeadStatus | null {
-  if (!value) {
-    return null;
-  }
-
-  const normalized = value.trim().toLowerCase().replace(/\s+/g, "-");
-
-  if (normalized === "quote-requested") {
-    return "quoted";
-  }
-
-  if (
-    normalized === "new" ||
-    normalized === "contacted" ||
-    normalized === "quoted" ||
-    normalized === "closed-won" ||
-    normalized === "closed-lost"
-  ) {
-    return normalized;
-  }
-
-  return null;
-}
-
 function estimateSolarScore(
   energyOffsetPct: number,
   panelCount: number,
@@ -472,15 +412,6 @@ function estimateSolarScore(
     0,
     100
   );
-}
-
-function average(values: number[]) {
-  const valid = values.filter((value) => Number.isFinite(value));
-  if (!valid.length) {
-    return 0;
-  }
-
-  return Math.round(valid.reduce((sum, value) => sum + value, 0) / valid.length);
 }
 
 function shouldRetryLegacySelect(message: string) {

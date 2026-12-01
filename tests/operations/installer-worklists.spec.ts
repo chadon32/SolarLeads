@@ -1,0 +1,54 @@
+import { readFile } from "node:fs/promises";
+import { expect, test } from "playwright/test";
+
+test("installer worklists isolate sales actions, totals and exports without contacting homeowners", async ({ page }) => {
+  await page.goto("/dashboard/installer");
+  await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");
+  await page.getByRole("button", { name: "Start secure session" }).click();
+  const list = page.getByRole("combobox", { name: /Installer worklist/ });
+  await expect(list).toHaveValue("requested");
+  const pipe = page.getByRole("region", { name: "Installer pipeline" });
+  const cards = pipe.getByRole("article");
+  await expect(cards).toHaveCount(6);
+  const metrics = await cards.allTextContents();
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(r.url()); });
+  const search = page.getByRole("textbox", { name: "Search records" });
+  const row = (n: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name: "QA Homeowner " + n, exact: true }) });
+  const drawer = page.getByRole("dialog");
+  await expect(row("01")).toBeVisible();
+  for (const n of ["02", "03", "06"]) await expect(row(n)).toHaveCount(0);
+  await row("01").getByRole("button", { name: "View lead" }).click();
+  await expect(drawer.getByRole("link", { name: "Draft email" })).toHaveAttribute("href", "mailto:qa-1@example.test");
+  await drawer.getByRole("link", { name: "Open report" }).click();
+  await expect(page).toHaveURL(/\/report\/00000000-0000-4000-8000-000000000001$/);
+  await page.goBack();
+  await expect(cards).toHaveText(metrics);
+  for (const [group, n] of [["report", "02"], ["review", "03"], ["test", "06"]]) {
+    await list.selectOption(group);
+    await expect(row("01")).toHaveCount(0);
+    await expect(row(n).getByRole("button", { name: "Quote", exact: true })).toHaveCount(0);
+    await row(n).getByRole("button", { name: "View lead" }).click();
+    await expect(drawer.getByRole("button", { name: "Mark contacted" })).toHaveCount(0);
+    await expect(drawer.locator('a[href^="mailto:"], a[href^="tel:"]')).toHaveCount(0);
+    await expect(drawer.getByRole("link", { name: "Open report" })).toBeVisible();
+    if (group === "test") await expect(drawer.getByText("Test Lead", { exact: true })).toBeVisible();
+    await drawer.getByRole("button", { name: "Close" }).click();
+    await search.fill("QA Homeowner " + n);
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export CSV" }).click();
+    const download = await file;
+    expect(download.suggestedFilename()).toBe("installer-" + group + ".csv");
+    const csv = await readFile((await download.path())!, "utf8");
+    expect(csv.trim().split(/\r?\n/)).toHaveLength(2);
+    expect(csv).toContain("QA Homeowner " + n);
+    expect(csv).not.toMatch(/example\.test|follow_up_notes/);
+    await expect(cards).toHaveText(metrics);
+  }
+  await search.fill("no matching homeowner");
+  await expect(page.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(row("06")).toBeVisible();
+  expect(writes).toEqual([]);
+});

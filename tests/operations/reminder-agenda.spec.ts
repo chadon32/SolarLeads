@@ -15,11 +15,14 @@ test("installer presets save a team-only reminder and manual contact leaves it a
   };
   await page.goto("/dashboard/installer");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  const worklist = page.getByRole("combobox", { name: /Installer worklist/ });
+  await worklist.selectOption("report");
   await open("QA Homeowner 02");
   const editor = page.getByRole("region", { name: "Next follow-up reminder" });
   await expect(editor).toHaveCount(0);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await worklist.selectOption("requested");
   await open(label);
   const writes: string[] = [];
   page.on("request", r => { if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(new URL(r.url()).pathname); });

@@ -2,7 +2,6 @@
 
 import type { MouseEvent, ReactNode } from "react";
 import {
-  startTransition,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -11,7 +10,7 @@ import {
 } from "react";
 import {
   CalendarClock,
-  Download,
+  FileText,
   Eye,
   FileDown,
   Mail,
@@ -22,17 +21,14 @@ import {
   X,
 } from "lucide-react";
 import { formatDisplayAddress } from "@/lib/address-format";
-import { trackEvent } from "@/lib/analytics";
+import { escapeDashboardCsvCell } from "@/lib/dashboard-data";
+import { installerSummary, installerWorklist, WORKLISTS, type InstallerStage, type InstallerWorklist } from "@/lib/installer-worklists";
+import { LEAD_STATUS_OPTIONS, normalizeLeadStatus } from "@/lib/lead-status";
 import type { LeadScoreLabel } from "@/lib/lead-scoring";
-import type { ContactRequest } from "@/lib/dashboard-contact";
+import { installerContactAction, type readDashboardContact } from "@/lib/dashboard-contact";
 import { ReminderEditor } from "./dashboard-reminders";
 
-export type InstallerLeadStatus =
-  | "new"
-  | "contacted"
-  | "quoted"
-  | "closed-won"
-  | "closed-lost";
+export type InstallerLeadStatus = InstallerStage;
 
 export type InstallerFollowUpStatus =
   | "Not started"
@@ -78,12 +74,11 @@ export type InstallerLead = {
   name: string;
   notes: string;
   nextFollowUpAt?: string | null;
-  contact: { request: ContactRequest };
+  contact: ReturnType<typeof readDashboardContact>;
   panelCount: number;
   pdfDownloaded: boolean;
   pdfGenerated: boolean;
   phone: string;
-  reportUrl: string;
   roiYears: number;
   solarScore: number;
   status: InstallerLeadStatus;
@@ -94,23 +89,10 @@ export type InstallerLead = {
 type InstallerDashboardProps = {
   automationConnected: boolean;
   leads: InstallerLead[];
-  stats: {
-    averageSavings: number;
-    averageSolarScore: number;
-    hotLeads: number;
-    pdfsDownloaded: number;
-    reportsGenerated: number;
-    totalLeads: number;
-  };
 };
 
-const statusOptions: Array<{ label: string; value: InstallerLeadStatus }> = [
-  { label: "New", value: "new" },
-  { label: "Contacted", value: "contacted" },
-  { label: "Quote Requested", value: "quoted" },
-  { label: "Closed Won", value: "closed-won" },
-  { label: "Closed Lost", value: "closed-lost" },
-];
+const statusOptions = LEAD_STATUS_OPTIONS.filter(option => option.id !== "test-lead")
+  .map(option => ({ label: option.label, value: option.id }));
 
 const leadScoreFilters = [
   { label: "All scores", value: "all" },
@@ -153,9 +135,10 @@ function getDashboardAuthHeaders(
 export function InstallerDashboard({
   automationConnected,
   leads,
-  stats,
 }: InstallerDashboardProps) {
   const [leadItems, setLeadItems] = useState(leads);
+  const [worklist, setWorklist] = useState<InstallerWorklist>("requested");
+  const stats = useMemo(() => installerSummary(leadItems), [leadItems]);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [leadScoreFilter, setLeadScoreFilter] = useState("all");
@@ -164,9 +147,6 @@ export function InstallerDashboard({
   const [solarScoreFilter, setSolarScoreFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("all");
-  const [pdfUnavailableIds] = useState<Set<string>>(
-    () => new Set()
-  );
   const [savingNotesIds, setSavingNotesIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -189,6 +169,7 @@ export function InstallerDashboard({
     const query = deferredSearch.trim().toLowerCase();
 
     return leadItems.filter((lead) => {
+      if (installerWorklist(lead) !== worklist) return false;
       if (
         query &&
         ![lead.name, lead.email, lead.phone, lead.address, lead.city]
@@ -234,25 +215,20 @@ export function InstallerDashboard({
     savingsFilter,
     solarScoreFilter,
     statusFilter,
+    worklist,
   ]);
 
   const selectedLead = leadItems.find((lead) => lead.id === selectedLeadId);
 
-  const handlePdfDownload = (lead: InstallerLead) => {
-    if (pdfUnavailableIds.has(lead.id)) {
-      return;
-    }
-
-    setLeadItems((current) =>
-      current.map((item) =>
-        item.id === lead.id ? { ...item, pdfDownloaded: true } : item
-      )
-    );
-    trackEvent("pdf_downloaded", {
-      lead_id: lead.id,
-      surface: "installer_dashboard",
-    });
-  };
+  function resetFilters() {
+    setSearch("");
+    setLeadScoreFilter("all");
+    setCityFilter("all");
+    setSavingsFilter("all");
+    setSolarScoreFilter("all");
+    setStatusFilter("all");
+    setDateFilter("all");
+  }
 
   const updateStatus = async (
     lead: InstallerLead,
@@ -356,7 +332,7 @@ export function InstallerDashboard({
         };
       };
       if (!payload.lead) throw new Error("Refresh the workspace to check the saved update.");
-      const nextStatus = normalizeInstallerStatus(payload.lead.status);
+      const nextStatus = normalizeLeadStatus(payload.lead.status);
 
       setLeadItems((current) =>
         current.map((item) =>
@@ -403,15 +379,16 @@ export function InstallerDashboard({
         "follow_up_status",
         "last_contacted_at",
         "next_follow_up_at",
-        "follow_up_notes",
+        "worklist",
+        "preferred_contact_method",
         "created_at",
       ],
       ...filteredLeads.map((lead) => [
         lead.name,
         formatDisplayAddress(lead.address),
         lead.city,
-        lead.phone,
-        lead.email,
+        worklist === "requested" ? lead.phone : "",
+        worklist === "requested" ? lead.email : "",
         String(lead.leadScore),
         lead.leadScoreLabel,
         lead.utilityBillUploaded ? "Yes" : "No",
@@ -422,17 +399,18 @@ export function InstallerDashboard({
         lead.followUpStatus,
         lead.lastContactedAt ?? "",
         lead.nextFollowUpAt ?? "",
-        lead.followUpNotes,
+        WORKLISTS[installerWorklist(lead)].label,
+        worklist === "requested" ? lead.contact.preferredMethod ?? "" : "",
         lead.createdAt,
       ]),
     ];
-    const csv = rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n");
+    const csv = rows.map((row) => row.map(escapeDashboardCsvCell).join(",")).join("\n");
     const url = URL.createObjectURL(
       new Blob([csv], { type: "text/csv;charset=utf-8" })
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "installer-leads.csv";
+    anchor.download = `installer-${worklist}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -469,6 +447,7 @@ export function InstallerDashboard({
             <button
               type="button"
               onClick={exportCsv}
+              disabled={!filteredLeads.length || search !== deferredSearch}
               className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/[0.1]"
             >
               <FileDown className="h-4 w-4" aria-hidden="true" />
@@ -478,7 +457,7 @@ export function InstallerDashboard({
               href="/dashboard"
               className="inline-flex items-center rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-100"
             >
-              Homeowner view
+              Main dashboard
             </a>
           </div>
         </header>
@@ -493,24 +472,37 @@ export function InstallerDashboard({
           </p>
         ) : null}
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          <KpiCard label="Total leads" value={formatNumber(stats.totalLeads)} />
-          <KpiCard label="Hot leads" value={formatNumber(stats.hotLeads)} tone="hot" />
-          <KpiCard label="Avg savings" value={formatMoney(stats.averageSavings)} />
-          <KpiCard label="Avg solar score" value={`${stats.averageSolarScore}/100`} />
-          <KpiCard label="Reports generated" value={formatNumber(stats.reportsGenerated)} />
-          <KpiCard label="PDFs downloaded" value={formatNumber(stats.pdfsDownloaded)} />
+        <section aria-label="Installer pipeline" className="space-y-2">
+          <h2 className="text-lg font-semibold text-white">Installer pipeline</h2>
+          <p className="text-sm text-slate-300">Only confirmed installer requests in the latest 250 records count here. Worklist filters do not change these totals.</p>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-6">
+            <KpiCard label="Installer requests" value={formatNumber(stats.counts.requested)} />
+            <KpiCard label="Open requests" value={formatNumber(stats.open)} />
+            <KpiCard label="Closed won" value={formatNumber(stats.won)} />
+            <KpiCard label="Hot requests" value={formatNumber(stats.hot)} tone="hot" />
+            <KpiCard label="Reports generated" value={formatNumber(stats.reports)} />
+            <KpiCard label="PDFs accessed" value={formatNumber(stats.downloads)} />
+          </div>
         </section>
 
         <section className="rounded-[1.4rem] border border-white/10 bg-white/[0.045] p-3 shadow-[0_18px_70px_rgba(2,8,20,0.28)] backdrop-blur-xl">
+          <div className="mb-3 grid gap-3 border-b border-white/10 pb-3 sm:grid-cols-[minmax(13rem,18rem)_1fr] sm:items-center">
+            <FilterSelect label="Installer worklist" value={worklist}
+              onChange={value => { if (Object.hasOwn(WORKLISTS, value)) { setWorklist(value as InstallerWorklist); resetFilters(); } }}
+              options={Object.entries(WORKLISTS).map(([key, item]) => ({
+                value: key, label: item.label + " (" + stats.counts[key as InstallerWorklist] + ")",
+              }))} />
+            <p className="text-sm leading-6 text-slate-300" role="status">
+              {WORKLISTS[worklist].description} Showing {filteredLeads.length} of {stats.counts[worklist]}.
+            </p>
+          </div>
           <div className="grid gap-2 xl:grid-cols-[minmax(16rem,1.4fr)_repeat(6,minmax(8rem,1fr))]">
             <label className="flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-slate-950/55 px-3 text-sm text-slate-300">
               <Search className="h-4 w-4 text-cyan-200" aria-hidden="true" />
               <input
+                aria-label="Search records"
                 value={search}
-                onChange={(event) =>
-                  startTransition(() => setSearch(event.target.value))
-                }
+                onChange={event => setSearch(event.target.value)}
                 placeholder="Search leads"
                 className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-500"
               />
@@ -644,25 +636,12 @@ export function InstallerDashboard({
                         >
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                         </IconButton>
-                        {pdfUnavailableIds.has(lead.id) ? (
-                          <span className="grid h-8 w-8 cursor-not-allowed place-items-center rounded-full border border-white/10 bg-white/[0.03] text-slate-600" title="PDF unavailable">
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span className="sr-only">PDF unavailable</span>
-                          </span>
-                        ) : (
-                          <a
-                            href={getReportViewerPath(lead.id)}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              handlePdfDownload(lead);
-                            }}
-                            className="grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 transition hover:bg-white/[0.1] hover:text-white"
-                            title="Download PDF"
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span className="sr-only">Download PDF</span>
-                          </a>
-                        )}
+                        <a href={getReportViewerPath(lead.id)} onClick={event => event.stopPropagation()}
+                          className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white"
+                          title="Open report" aria-label="Open report">
+                          <FileText className="h-4 w-4" aria-hidden="true" />
+                        </a>
+                        {worklist === "requested" && lead.status !== "closed-won" && lead.status !== "closed-lost" && <>
                         <CompactStatusButton
                           label="Contacted"
                           onClick={(event) => {
@@ -684,6 +663,7 @@ export function InstallerDashboard({
                             void updateStatus(lead, "closed-won");
                           }}
                         />
+                        </>}
                       </div>
                     </td>
                   </tr>
@@ -693,10 +673,11 @@ export function InstallerDashboard({
             {!filteredLeads.length ? (
               <div className="grid min-h-52 place-items-center bg-slate-950/38 px-6 py-12 text-center">
                 <div>
-                  <p className="text-lg font-semibold text-white">No leads match this view.</p>
-                  <p className="mt-2 text-sm text-slate-500">
-                    Try widening the filters or clearing the search.
+                  <p className="text-lg font-semibold text-white">
+                    {stats.counts[worklist] ? "No records match these filters." : "No records in this worklist yet."}
                   </p>
+                  {stats.counts[worklist] > 0 && <button type="button" onClick={resetFilters}
+                    className="mt-2 rounded-full border border-white/20 px-4 py-2 text-cyan-200">Clear filters</button>}
                 </div>
               </div>
             ) : null}
@@ -713,7 +694,6 @@ export function InstallerDashboard({
           lead={selectedLead}
           noteDraft={noteDrafts[selectedLead.id] ?? selectedLead.notes}
           onClose={() => setSelectedLeadId(null)}
-          onDownloadPdf={() => handlePdfDownload(selectedLead)}
           onFollowUpAction={action => void updateFollowUp(selectedLead, action)}
           onReminderSaved={(id, at) => setLeadItems(items =>
             items.map(item => item.id === id ? { ...item, nextFollowUpAt: at } : item))}
@@ -728,7 +708,6 @@ export function InstallerDashboard({
           }
           onSaveNotes={() => void saveNotes(selectedLead)}
           onStatusChange={(status) => void updateStatus(selectedLead, status)}
-          pdfUnavailable={pdfUnavailableIds.has(selectedLead.id)}
           savingFollowUp={savingFollowUpIds.has(selectedLead.id)}
           savingNotes={savingNotesIds.has(selectedLead.id)}
         />
@@ -743,14 +722,12 @@ function LeadDrawer({
   lead,
   noteDraft,
   onClose,
-  onDownloadPdf,
   onFollowUpAction,
   onReminderSaved,
   onFollowUpNoteChange,
   onNoteChange,
   onSaveNotes,
   onStatusChange,
-  pdfUnavailable,
   savingFollowUp,
   savingNotes,
 }: {
@@ -759,17 +736,17 @@ function LeadDrawer({
   lead: InstallerLead;
   noteDraft: string;
   onClose: () => void;
-  onDownloadPdf: () => void;
   onFollowUpAction: (action: FollowUpAction) => void;
   onReminderSaved: (id: string, at: string | null) => void;
   onFollowUpNoteChange: (notes: string) => void;
   onNoteChange: (notes: string) => void;
   onSaveNotes: () => void;
   onStatusChange: (status: InstallerLeadStatus) => void;
-  pdfUnavailable: boolean;
   savingFollowUp: boolean;
   savingNotes: boolean;
 }) {
+  const group = installerWorklist(lead);
+  const contactAction = group === "requested" && lead.status !== "closed-won" && lead.status !== "closed-lost" ? installerContactAction(lead) : null;
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -809,6 +786,10 @@ function LeadDrawer({
 
         <div className="flex-1 overflow-y-auto p-5">
           <section className="grid gap-3 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
+            <p className="text-sm font-semibold text-cyan-200">{WORKLISTS[group].label}</p>
+            <p className="text-sm leading-6 text-slate-300">{WORKLISTS[group].description}</p>
+            {group === "requested" && <p className="text-sm text-slate-300">Preferred contact: {lead.contact.preferredMethod ?? "Not recorded"}{lead.contact.callbackTime ? " / " + lead.contact.callbackTime : ""}</p>}
+            {contactAction && <a href={contactAction.href} className="w-fit rounded-full bg-cyan-100 px-4 py-3 text-sm font-semibold text-slate-950">{contactAction.label}</a>}
             <InfoLine icon={<Phone className="h-4 w-4" />} label="Phone" value={lead.phone} />
             <InfoLine icon={<Mail className="h-4 w-4" />} label="Email" value={lead.email} />
             <InfoLine
@@ -838,24 +819,16 @@ function LeadDrawer({
                   Report
                 </p>
                 <p className="mt-1 text-sm text-slate-300">
-                  PDF {lead.pdfDownloaded ? "downloaded" : "ready"} - Follow-up {lead.followUpStatus}
+                  {lead.pdfDownloaded ? "PDF access recorded" : lead.pdfGenerated ? "PDF generated" : "No PDF generation recorded"}
                 </p>
               </div>
-              {pdfUnavailable ? (
-                <span className="text-xs font-semibold text-slate-500">PDF unavailable</span>
-              ) : (
-                <a
-                  href={getReportViewerPath(lead.id)}
-                  onClick={onDownloadPdf}
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-100"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  PDF
-                </a>
-              )}
+              <a href={getReportViewerPath(lead.id)} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-100">
+                <FileText className="h-4 w-4" aria-hidden="true" /> Open report
+              </a>
             </div>
           </section>
 
+          {group === "requested" && lead.status !== "unrecorded" && lead.status !== "closed-won" && lead.status !== "closed-lost" && (
           <section className="mt-4 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -919,7 +892,7 @@ function LeadDrawer({
               />
             </div>
 
-            <ReminderEditor key={lead.id} lead={lead} onSaved={onReminderSaved} />
+            <ReminderEditor key={lead.id} lead={{ ...lead, status: lead.status }} onSaved={onReminderSaved} />
 
             <label className="mt-4 block">
               <span className="text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-slate-500">
@@ -960,7 +933,9 @@ function LeadDrawer({
             </div>
           </section>
 
-          <section className="mt-4 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
+          )}
+
+          {group === "requested" && <section className="mt-4 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">
               Status controls
             </p>
@@ -980,7 +955,7 @@ function LeadDrawer({
                 </button>
               ))}
             </div>
-          </section>
+          </section>}
 
           <section className="mt-4 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
             <div className="flex items-center justify-between gap-3">
@@ -1274,7 +1249,7 @@ function getLeadScoreTier(lead: InstallerLead) {
 }
 
 function getStatusLabel(status: InstallerLeadStatus) {
-  return statusOptions.find((option) => option.value === status)?.label ?? "New";
+  return LEAD_STATUS_OPTIONS.find(option => option.id === status)?.label ?? "Stage not recorded";
 }
 
 function formatDate(value: string) {
@@ -1321,35 +1296,6 @@ function formatDecimal(value: number) {
     maximumFractionDigits: 1,
     minimumFractionDigits: 0,
   }).format(Number.isFinite(value) ? value : 0);
-}
-
-function escapeCsvCell(value: string) {
-  const needsEscaping = /[",\n]/.test(value);
-  const escaped = value.replace(/"/g, '""');
-  return needsEscaping ? `"${escaped}"` : escaped;
-}
-
-function normalizeInstallerStatus(value?: string | null): InstallerLeadStatus | null {
-  if (!value) {
-    return null;
-  }
-
-  const normalized = value.trim().toLowerCase().replace(/\s+/g, "-");
-  if (normalized === "quote-requested") {
-    return "quoted";
-  }
-
-  if (
-    normalized === "new" ||
-    normalized === "contacted" ||
-    normalized === "quoted" ||
-    normalized === "closed-won" ||
-    normalized === "closed-lost"
-  ) {
-    return normalized;
-  }
-
-  return null;
 }
 
 function normalizeFollowUpStatus(value?: string | null): InstallerFollowUpStatus {
