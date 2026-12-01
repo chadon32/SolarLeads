@@ -8,6 +8,7 @@ import Script from "next/script";
 import { FileCheck2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReceiptReportActions } from "@/components/receipt-report-actions";
+import { INSTALLER_NOTE_LIMIT, planQuestionInsert, questionsFor, type VisitTopicId } from "@/lib/site-visit-questions";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import { normalizeFourfoldAttributionKey } from "@/lib/attribution";
@@ -63,6 +64,7 @@ import {
 } from "@/lib/solarPanels";
 
 type LeadCaptureFormProps = {
+  visitTopics?: readonly VisitTopicId[];
   initialAddress: string;
   analysis?: RoofAnalysis | null;
   analysisProof?: RoofAnalysisProof | null;
@@ -224,6 +226,7 @@ function removeLocalStorageItem(key: string) {
 }
 
 export function LeadCaptureForm({
+  visitTopics = [],
   initialAddress,
   analysis,
   analysisProof,
@@ -914,9 +917,9 @@ export function LeadCaptureForm({
             {values.installerContactConsent && (
               <details className="sm:col-span-2">
                 <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-sky-100">
-                  Add a question for the installer (optional)
+                  {visitTopics.length ? "Add questions from my site visit checklist (optional)" : "Add a question for the installer (optional)"}
                 </summary>
-                <InstallerQuestionField value={values.notes} onChange={value => updateField("notes", value)} />
+                <InstallerQuestionField visitTopics={visitTopics} value={values.notes} onChange={value => updateField("notes", value)} />
               </details>
             )}
           </div>
@@ -1229,14 +1232,44 @@ const installerQuestionStarters = [
 function InstallerQuestionField({
   onChange,
   value,
+  visitTopics,
 }: {
   onChange: (value: string) => void;
   value: string;
+  visitTopics: readonly VisitTopicId[];
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const questions = questionsFor(visitTopics);
+  const batch = planQuestionInsert(value, visitTopics);
+  const addQuestions = (ids: readonly VisitTopicId[]) => {
+    const next = planQuestionInsert(value, ids);
+    if (!next.missing || next.overBy) return;
+    onChange(next.note);
+    input.current?.focus();
+  };
 
   return (
     <div className="block">
+      {questions.length > 0 && <fieldset className="mb-3 min-w-0 rounded-card border border-ridge p-3">
+        <legend className="px-1 text-sm font-semibold text-ink">From my Roof &amp; shade checklist</legend>
+        <p className="text-sm leading-6 text-ink-muted">Add the questions you want the installer to see. You can edit or remove them below before sending. Calendar details are not included.</p>
+        <ul className="mt-2 divide-y divide-ridge">
+          {questions.map(([id, label, question]) => {
+            const plan = planQuestionInsert(value, [id]);
+            return <li key={id} className="py-2">
+              <p className="text-sm leading-6 text-ink">{question}</p>
+              <button type="button" className="min-h-11 text-sm font-semibold text-sky-100 underline underline-offset-4 disabled:no-underline disabled:text-ink-muted"
+                disabled={!plan.missing || plan.overBy > 0} aria-label={"Add question: " + label} onClick={() => addQuestions([id])}>
+                {!plan.missing ? "Already in note" : plan.overBy ? "Not enough space in note" : "Add to my note"}
+              </button>
+            </li>;
+          })}
+        </ul>
+        {questions.length > 1 && <button type="button" disabled={!batch.missing || batch.overBy > 0}
+          className="btn btn-secondary min-h-11 px-3 text-sm" onClick={() => addQuestions(visitTopics)}>Add all selected questions</button>}
+        <p role="status" className="mt-1 text-xs leading-5 text-ink-muted">{!batch.missing ? "All selected questions are in your note." :
+          batch.overBy ? "To add all selected questions, shorten your note by " + batch.overBy + " characters. Nothing was cut." : ""}</p>
+      </fieldset>}
       <FieldLabel htmlFor="lead-installer-question" label="Your question or note" />
       <p id="lead-question-hint" className="mb-2 text-sm text-ink-muted">Write your own, or start with a topic and edit the question.</p>
       {!value && <div role="group" aria-label="Question starters" className="mb-3 flex flex-wrap gap-2">
@@ -1251,7 +1284,7 @@ function InstallerQuestionField({
         ref={input}
         id="lead-installer-question"
         aria-describedby="lead-question-hint"
-        maxLength={3600}
+        maxLength={INSTALLER_NOTE_LIMIT}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder="What would you like the installer to answer first?"

@@ -1006,8 +1006,9 @@ export function HomeClient({
                 onSelectedPanelIdChange={selectPanel}
                 onAddBatteryChange={setAddBattery}
                 onBatteryOptionChange={setBatteryOption}
-                sendReportContent={
+                renderReportForm={visitTopics => (
                   <LeadCaptureForm
+                    visitTopics={visitTopics}
                     initialAddress={selectedAddress}
                     analysis={solarData}
                     analysisProof={roofAnalysisProof}
@@ -1021,7 +1022,7 @@ export function HomeClient({
                     addBattery={addBattery}
                     selectedBattery={selectedBattery}
                   />
-                }
+                )}
               />
             ) : null}
           </div>
