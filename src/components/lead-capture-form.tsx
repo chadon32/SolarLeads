@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChangeEvent, FormEvent, InputHTMLAttributes } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Script from "next/script";
@@ -271,9 +271,16 @@ export function LeadCaptureForm({
   const formStartedAt = useRef(0);
   const formRef = useRef<HTMLFormElement | null>(null);
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
+  const focusValidationSummary = useRef(false);
   const lastSubmittedFingerprint = useRef<string>("");
   const utilityBillUploadSequenceRef = useRef(0);
   const utilityBillAbortControllerRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    if (!focusValidationSummary.current) return;
+    focusValidationSummary.current = false;
+    errorSummaryRef.current?.focus();
+  }, [errors]);
 
   useEffect(() => {
     formStartedAt.current = Date.now();
@@ -373,13 +380,11 @@ export function LeadCaptureForm({
       nextErrors.bestTimeToContact = "Choose the best time to contact you.";
     }
 
+    const valid = Object.keys(nextErrors).length === 0;
+    // Focus once when the summary mounts, never after a user follows its first link.
+    focusValidationSummary.current = !valid;
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) {
-      window.requestAnimationFrame(() => {
-        errorSummaryRef.current?.focus();
-      });
-    }
-    return Object.keys(nextErrors).length === 0;
+    return valid;
   };
 
   const updateField = <K extends keyof FormValues>(

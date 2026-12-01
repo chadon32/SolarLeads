@@ -24,6 +24,7 @@ for (const [raw, billValue, bucket] of [["$3,027.00", 3027, "$400 or more"], ["1
     const send = page.getByRole("tabpanel", { name: "Send Report" }).getByRole("button", { name: "Send my full report" });
     await send.click();
     await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#lead-form-errors")).toBeFocused();
     await page.locator("#lead-form-errors").getByRole("link", { name: /whole-dollar amount/ }).click();
     await expect(input).toBeFocused();
     await input.fill(raw);
