@@ -87,3 +87,68 @@ test("an embedded iOS estimate applies the average to its own bill picker", asyn
   await editor.getByRole("button", { name: "Use this average" }).click();
   await expect(page.locator("#savings-monthly-bill")).toHaveValue("304");
 });
+
+test("a local bill file can be reviewed, corrected, and applied without transmitting the individual charges", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("request", req => sent.push(req.url() + (req.postData() ?? "")));
+  await new HomeEstimatePage(page).open();
+  const bill = page.locator("#monthly-bill-input");
+  const before = await bill.inputValue();
+  const editor = await openCalculator(page);
+  await editor.getByLabel("Individual bills").check();
+  await editor.getByLabel("March ($)", { exact: true }).fill("190");
+  await editor.getByLabel("January ($)", { exact: true }).fill("240");
+  await editor.getByLabel("Import billing history").check();
+  const source = editor.getByRole("textbox", { name: "Paste or edit monthly charges" });
+  const review = editor.getByRole("button", { name: "Review monthly amounts" });
+  const file = editor.getByLabel("Choose a local CSV or text file");
+  await source.fill("Jan,125\nJanuary,130");
+  await expect(editor.getByRole("status")).toContainText("Row 2: January appears twice");
+  await expect(review).toBeDisabled();
+  await editor.getByRole("button", { name: "Cancel import" }).click();
+  await expect(editor.getByLabel("January ($)", { exact: true })).toHaveValue("240");
+  await editor.getByLabel("Import billing history").check();
+  await expect(source).toHaveValue("");
+  await file.setInputFiles({ name: "private-qa.csv", mimeType: "text/csv", buffer: Buffer.from('Month,Amount\nJAN,"$260.73"\nFeb,0\nMarch,\n') });
+  await expect(editor.getByRole("status")).toContainText("2 charges ready. Months already entered that will be replaced: 1.");
+  await expect(bill).toHaveValue(before);
+  await review.click();
+  await expect(editor.getByLabel("Individual bills")).toBeFocused();
+  await expect(editor.getByLabel("January ($)", { exact: true })).toHaveValue("260.73");
+  await expect(editor.getByLabel("February ($)", { exact: true })).toHaveValue("0.00");
+  await expect(editor.getByLabel("March ($)", { exact: true })).toHaveValue("190");
+  await editor.getByLabel("March ($)", { exact: true }).fill("200");
+  await expect(editor.getByRole("status")).toContainText("$154 per month, rounded from 3 months. Partial year");
+  await expect(bill).toHaveValue(before);
+  await editor.getByRole("button", { name: "Use this average" }).click();
+  await expect(bill).toHaveValue("154");
+  await openCalculator(page);
+  await editor.getByLabel("Import billing history").check();
+  await expect(source).toHaveValue("");
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(sent.some(s => s.includes("260.73") || s.includes("private-qa.csv"))).toBe(false);
+  expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain("260.73");
+});
+
+test("paste works on Savings and a rejected file cannot reuse an earlier valid import", async ({ page }) => {
+  await new HomeEstimatePage(page).openReadyEstimate();
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  const editor = await openCalculator(page);
+  await editor.getByLabel("Import billing history").check();
+  const source = editor.getByRole("textbox", { name: "Paste or edit monthly charges" });
+  const review = editor.getByRole("button", { name: "Review monthly amounts" });
+  const template = editor.getByRole("link", { name: "Download blank CSV template" });
+  await expect(template).toHaveAttribute("download", "SolarTelligence-monthly-bills.csv");
+  await source.fill("jan\t123.50\nFeb\t105.50");
+  await expect(review).toBeEnabled();
+  await editor.getByLabel("Choose a local CSV or text file").setInputFiles({
+    name: "not-a-table.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic"),
+  });
+  await expect(review).toBeDisabled();
+  await expect(source).toHaveValue("");
+  await expect(editor.getByRole("status")).toContainText("Do not select a full bill or a PDF.");
+  await source.fill("jan\t123.50\nFeb\t105.50");
+  await review.click();
+  await editor.getByRole("button", { name: "Use this average" }).click();
+  await expect(page.locator("#estimate-monthly-bill")).toHaveValue("115");
+});

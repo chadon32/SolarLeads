@@ -6,7 +6,7 @@ export const BILL_MONTHS = [
 
 type History = { annualTotal: string } | { months: readonly string[] };
 
-function readCents(raw: string): number | null {
+export function readBillCents(raw: string): number | null {
   const amount = raw.trim().replace(/^\$\s*/, "");
   if (!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount)) return null;
   const [whole, fraction = ""] = amount.replaceAll(",", "").split(".");
@@ -22,7 +22,7 @@ export function calculateBillAverage(history: History) {
   let count = 0;
   entries.forEach((raw, index) => {
     if (raw.trim() === "") return;
-    const cents = readCents(raw);
+    const cents = readBillCents(raw);
     if (cents === null || !Number.isSafeInteger(totalCents + cents)) {
       invalid.push(index);
       return;
