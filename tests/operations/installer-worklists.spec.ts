@@ -8,7 +8,9 @@ test("installer worklists isolate sales actions, totals and exports without cont
   const list = page.getByRole("combobox", { name: /Installer worklist/ });
   await expect(list).toHaveValue("requested");
   const pipe = page.getByRole("region", { name: "Installer pipeline" });
-  const metrics = await pipe.innerText();
+  const cards = pipe.getByRole("article");
+  await expect(cards).toHaveCount(6);
+  const metrics = await cards.allTextContents();
   const writes: string[] = [];
   page.on("request", r => { if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(r.url()); });
   const search = page.getByRole("textbox", { name: "Search records" });
@@ -21,7 +23,7 @@ test("installer worklists isolate sales actions, totals and exports without cont
   await drawer.getByRole("link", { name: "Open report" }).click();
   await expect(page).toHaveURL(/\/report\/00000000-0000-4000-8000-000000000001$/);
   await page.goBack();
-  await expect(pipe).toHaveText(metrics.replace(/\s+/g, " ").trim(), { useInnerText: true });
+  await expect(cards).toHaveText(metrics);
   for (const [group, n] of [["report", "02"], ["review", "03"], ["test", "06"]]) {
     await list.selectOption(group);
     await expect(row("01")).toHaveCount(0);
@@ -42,7 +44,7 @@ test("installer worklists isolate sales actions, totals and exports without cont
     expect(csv.trim().split(/\r?\n/)).toHaveLength(2);
     expect(csv).toContain("QA Homeowner " + n);
     expect(csv).not.toMatch(/example\.test|follow_up_notes/);
-    expect(await pipe.innerText()).toBe(metrics);
+    await expect(cards).toHaveText(metrics);
   }
   await search.fill("no matching homeowner");
   await expect(page.getByRole("button", { name: "Export CSV" })).toBeDisabled();
