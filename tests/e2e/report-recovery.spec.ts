@@ -1,12 +1,63 @@
 import { expect, test, type Page } from "playwright/test";
 import { leadSuccess } from "../fixtures/mock-api-responses";
 
+for (const [delivery, guidance] of [
+  ["sent", "Search your inbox"], ["failed", "email did not send"], ["unconfirmed", "may still arrive"], ["unavailable", "no email confirmation"],
+] as const) {
+  test("delivery help for " + delivery + " offers only a safe, unsent draft", async ({ page }) => {
+    const id = "4be3ac72-1000-4000-8000-000000000001";
+    const writes: string[] = [];
+    await page.route("**/api/**", route => { writes.push(route.request().method()); return route.abort(); });
+    await page.addInitScript(({ delivery, id }) => {
+      sessionStorage.setItem("solartelligenceThankYou", JSON.stringify({
+        address: "12 Private Way", email: "qa-receipt@example.test", emailDeliveryStatus: delivery,
+        reportUrl: "/report/" + id + "?exp=1&token=" + "a".repeat(64),
+      }));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("Not allowed")) } });
+    }, { delivery, id });
+    await page.goto("/thank-you");
+    await expect(page.getByText(/This private report link has expired/)).toBeVisible();
+    const toggle = page.getByText("Help finding my report email", { exact: true });
+    const help = toggle.locator("..");
+    await expect(help.getByRole("link")).not.toBeVisible();
+    await toggle.click();
+    await expect(help).toContainText(guidance);
+    await expect(help).toContainText("qa-receipt@example.test");
+    await expect(help.getByText("4BE3AC72", { exact: true })).toBeVisible();
+    const draft = new URL((await help.getByRole("link", { name: "Draft support email" }).getAttribute("href"))!);
+    expect(draft.protocol).toBe("mailto:");
+    expect(draft.pathname).toBe("reports@solartelligence.com");
+    expect(decodeURIComponent(draft.href)).not.toMatch(/example\.test|12 Private Way|1000-4000|token=|\/report\//i);
+    await help.getByRole("button", { name: "Copy support message" }).click();
+    await expect(help.getByRole("textbox", { name: /Select and copy/ })).toHaveValue(draft.searchParams.get("body")!);
+    await expect(help.getByRole("status")).toContainText("Clipboard unavailable");
+    expect(writes).toEqual([]);
+  });
+}
+
 async function openReceipt(page: Page, reportUrl: string) {
   await page.addInitScript(url => sessionStorage.setItem("solartelligenceThankYou", JSON.stringify({
     address: "QA fixture", reportUrl: url, emailDeliveryStatus: "failed",
   })), reportUrl);
   await page.goto("/thank-you");
 }
+
+test("a saved receipt without a link still provides an ID and safe copyable support message", async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem("solartelligenceThankYou", JSON.stringify({
+      address: "QA saved home", reportReference: "BCDE3456", emailDeliveryStatus: "failed",
+    }));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => {
+      document.documentElement.dataset.qaCopied = text;
+    } } });
+  });
+  await page.goto("/thank-you");
+  await expect(page.getByText(/no usable private report link/)).toBeVisible();
+  await page.getByText("Help finding my report email", { exact: true }).click();
+  await page.getByRole("button", { name: "Copy support message" }).click();
+  await expect(page.getByText("Support message copied. Nothing was sent.")).toBeVisible();
+  expect(await page.locator("html").getAttribute("data-qa-copied")).toBe("Please help me find my Solartelligence report.\nReport ID: BCDE3456");
+});
 
 test("a failed download stays on the private receipt and a retry saves the file only once", async ({ page }) => {
   let attempts = 0;

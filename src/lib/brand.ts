@@ -8,6 +8,7 @@ export const APP_CANONICAL_URL = "https://solartelligence.com";
 export const APP_REPORT_NAME = `${APP_NAME} Report`;
 
 export const APP_EMAIL_SENDER_NAME = APP_NAME;
+export const REPORT_SUPPORT_EMAIL = "reports@solartelligence.com";
 
 export const APP_PRIVACY_COPY =
   "We use your information to deliver your report. We share it with a solar provider only when you request installer follow-up.";

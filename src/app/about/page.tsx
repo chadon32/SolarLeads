@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { APP_NAME } from "@/lib/brand";
+import { APP_NAME, REPORT_SUPPORT_EMAIL } from "@/lib/brand";
 import { publicPageMetadata } from "@/lib/seo";
 import {
   ARIZONA_EXPORT_CREDIT_PER_KWH,
@@ -14,8 +14,6 @@ export const metadata: Metadata = publicPageMetadata({
   description: `What ${APP_NAME} is, where its solar estimates come from, and how to reach us.`,
   path: "/about",
 });
-
-const CONTACT_EMAIL = "reports@solartelligence.com";
 
 export default function AboutPage() {
   return (
@@ -81,9 +79,9 @@ export default function AboutPage() {
             Questions about a report, a correction, or a data request? Email{" "}
             <a
               className="font-semibold text-sky-200 underline decoration-sky-200/40 underline-offset-4 hover:text-ink"
-              href={`mailto:${CONTACT_EMAIL}`}
+              href={`mailto:${REPORT_SUPPORT_EMAIL}`}
             >
-              {CONTACT_EMAIL}
+              {REPORT_SUPPORT_EMAIL}
             </a>
             .
           </p>

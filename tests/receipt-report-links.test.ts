@@ -6,7 +6,7 @@ const id = "00000000-0000-4000-8000-000000000001";
 const credentials = `exp=4102444800000&token=${"a".repeat(64)}`;
 
 test("viewer and legacy PDF receipts reuse only the supplied report credentials on this app", () => {
-  const expected = { viewer: `/report/${id}?${credentials}`, expiresAt: 4102444800000,
+  const expected = { reference: "00000000", viewer: `/report/${id}?${credentials}`, expiresAt: 4102444800000,
     download: `/api/report/pdf?leadId=${id}&raw=1&download=1&${credentials}` };
   for (const url of [expected.viewer, "https://old-host.example" + expected.viewer + "&extra=discard",
     `/api/report/pdf?leadId=${id}&${credentials}`]) assert.deepEqual(getReceiptReportLinks(url), expected);

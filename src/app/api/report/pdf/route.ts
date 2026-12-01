@@ -24,6 +24,7 @@ import {
   APP_REPORT_NAME,
 } from "@/lib/brand";
 import { getPublicSiteUrl } from "@/lib/public-site-url";
+import { reportReference } from "@/lib/report-reference";
 import {
   buildSolarAdvisorProfile,
   calculateSolarReadinessScore,
@@ -1658,7 +1659,7 @@ function drawNextStepsPage(
     colors.muted
   );
   drawContactRow(page, 356, 512, "Report recipient", proposal.email, fonts, colors);
-  drawContactRow(page, 356, 466, "Report ID", proposal.id.slice(0, 8).toUpperCase(), fonts, colors);
+  drawContactRow(page, 356, 466, "Report ID", reportReference(proposal.id) ?? "Unavailable", fonts, colors);
   drawContactRow(page, 356, 420, "Website", new URL(APP_CANONICAL_URL).hostname, fonts, colors);
 
   drawTextBlock(page, "Reopen address analysis", 356, 364, 96, fonts.bold, 9.2, 12, colors.muted);
@@ -1815,7 +1816,7 @@ function drawPageShell(
     color: colors.muted,
   });
   drawFittedTextBlock(page, proposal.address, 42, 42, 390, 1, fonts.regular, 7.5, 6.5, 9, colors.muted);
-  page.drawText(`Report ${proposal.id.slice(0, 8).toUpperCase()}`, {
+  page.drawText(`Report ${reportReference(proposal.id) ?? "ID unavailable"}`, {
     x: 454,
     y: 42,
     size: 7.5,
