@@ -169,6 +169,7 @@ export default async function InstallerDashboardPage() {
   );
   return (
     <InstallerDashboard
+      asOf={new Date().toISOString()}
       automationConnected={isAutomationConnected()}
       leads={installerLeads}
     />

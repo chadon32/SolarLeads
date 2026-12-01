@@ -5,8 +5,9 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import next from "next";
+import { qaAppPort, qaFixturePort } from "./dashboard-qa-ports.mjs";
 
-if (process.env.SUPABASE_URL !== "http://127.0.0.1:3283" || process.env.DISABLE_EMAIL_SENDING !== "true") {
+if (process.env.SUPABASE_URL !== "http://127.0.0.1:" + qaFixturePort || process.env.DISABLE_EMAIL_SENDING !== "true") {
   throw new Error("This HTTPS runner requires the isolated dashboard fixture.");
 }
 const gitOpenSSL = join(process.env.ProgramFiles || "C:/Program Files", "Git", "usr", "bin", "openssl.exe");
@@ -24,6 +25,6 @@ try {
   if (existsSync(keyPath)) unlinkSync(keyPath);
   rmdirSync(dir);
 }
-const app = next({ dev: false, hostname: "localhost", port: 3183 });
+const app = next({ dev: false, hostname: "localhost", port: qaAppPort });
 await app.prepare();
-createServer(credentials, app.getRequestHandler()).listen(3183, "127.0.0.1");
+createServer(credentials, app.getRequestHandler()).listen(qaAppPort, "127.0.0.1");

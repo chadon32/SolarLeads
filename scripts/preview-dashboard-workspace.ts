@@ -1,11 +1,12 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { qaAppPort, qaFixturePort } from "./dashboard-qa-ports.mjs";
 
 // Local-only REST adapter. The preview never points at a production database.
 const testBuild = process.argv.includes("--qa-build");
-const fixturePort = testBuild ? 3283 : 3201;
-const appPort = testBuild ? 3183 : 3101;
+const fixturePort = testBuild ? qaFixturePort : 3201;
+const appPort = testBuild ? qaAppPort : 3101;
 const token = "dashboard-workspace-local-qa";
 const now = Date.now();
 const stages = [

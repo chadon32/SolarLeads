@@ -1,7 +1,8 @@
 import { defineConfig } from "playwright/test";
+import { qaAppPort } from "./scripts/dashboard-qa-ports.mjs";
 
 // This suite mutates a disposable in-memory database. Never reuse a running server or accept a remote base URL.
-const baseURL = "https://localhost:3183";
+const baseURL = "https://localhost:" + qaAppPort;
 export default defineConfig({
   testDir: "./tests/operations",
   workers: 1,

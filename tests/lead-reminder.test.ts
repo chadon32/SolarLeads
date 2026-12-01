@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fromPhoenixInput, reminderAgenda, reminderPreset, toPhoenixInput } from "../src/lib/lead-reminder";
+import { fromPhoenixInput, installerReminderQueues, reminderAgenda, reminderPreset, savedReminderLabel, toPhoenixInput, type ReminderCandidate } from "../src/lib/lead-reminder";
 import type { LeadStatus } from "../src/lib/lead-status";
 import type { ContactRequest } from "../src/lib/dashboard-contact";
 
@@ -32,4 +32,24 @@ test("the agenda sorts saved dates, groups by Phoenix midnight and excludes non-
   assert.deepEqual(reminderAgenda(list, now).map(x => [x.lead.id, x.group]), [
     ["late", "Due now"], ["due", "Due now"], ["today", "Later today"], ["tomorrow", "Upcoming"],
   ]);
+});
+
+test("installer worklists distinguish absent data, a deliberately empty reminder, and Phoenix midnight", () => {
+  const now = "2027-06-02T06:45:00Z"; // June 1 at 11:45 pm in Phoenix
+  const lead = (id: string, at?: string | null, status: ReminderCandidate["status"] = "quoted", request: ContactRequest = "requested",
+    createdAt = "2027-05-02") => ({ id, nextFollowUpAt: at, createdAt, status, contact: { request } });
+  const rows = [lead("tomorrow", "2027-06-02T07:00:00Z"), lead("before-midnight", "2027-06-02T06:59:59Z"),
+    lead("old", "2027-05-31T12:00:00Z"), lead("z", null), lead("a", null), lead("first", null, "new", "requested", "2026-12-31"),
+    lead("legacy"), lead("bad", "not a date"), lead("closed", null, "closed-won"), lead("lost", now, "closed-lost"),
+    lead("unknown-stage", null, "unrecorded"), lead("report", now, "contacted", "report"),
+    lead("unknown-consent", null, "new", "unknown"), lead("test", now, "test-lead")];
+  const { due, unscheduled, unavailable } = installerReminderQueues(rows, now);
+  assert.deepEqual(due.map(item => [item.lead.id, item.group]), [["old", "Due now"], ["before-midnight", "Later today"]]);
+  assert.deepEqual(unscheduled.map(item => item.id), ["first", "a", "z"]);
+  assert.equal(unavailable, 2);
+  assert.equal(installerReminderQueues(rows, "2027-06-02T07:00:00Z").due.at(-1)?.lead.id, "tomorrow");
+  assert.equal(savedReminderLabel(null), "Not set");
+  assert.equal(savedReminderLabel(undefined), "Date unavailable");
+  assert.equal(savedReminderLabel("bad"), "Date unavailable");
+  assert.match(savedReminderLabel("2027-06-02T06:59:59Z"), /Jun 1, 2027.*11:59.*PM.*Phoenix/);
 });
