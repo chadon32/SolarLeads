@@ -12,6 +12,8 @@ import {
 } from "@/lib/lead-scoring";
 import { APP_NAME } from "@/lib/brand";
 import { normalizeLeadStatus } from "@/lib/lead-status";
+import { readInstallerBrief } from "@/lib/installer-brief";
+import { installerWorklist, type InstallerStage } from "@/lib/installer-worklists";
 import { readDashboardContact, withDashboardContactColumns } from "@/lib/dashboard-contact";
 import {
   DASHBOARD_SESSION_COOKIE,
@@ -63,6 +65,9 @@ type DashboardLead = {
   installer_contact_consent?: boolean | null;
   preferred_contact_method?: string | null;
   best_time_to_contact?: string | null;
+  owns_home?: string | null;
+  solar_timeline?: string | null;
+  quote_notes?: string | null;
   notes?: string | null;
   panel_count?: number | null;
   pdf_downloaded?: boolean | null;
@@ -118,7 +123,8 @@ export default async function InstallerDashboardPage() {
 
   const queryLeads = withDashboardContactColumns(async columns => (await supabase
     .from("leads").select(columns).order("created_at", { ascending: false }).limit(250)) as unknown as LeadsQueryResult,
-    ["status", "installer_contact_consent", "preferred_contact_method", "best_time_to_contact", "next_follow_up_at"]);
+    ["status", "installer_contact_consent", "preferred_contact_method", "best_time_to_contact",
+      "owns_home", "solar_timeline", "quote_notes", "next_follow_up_at"]);
   let leadsResult = await queryLeads(scoredLeadSelect);
   if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(extendedLeadSelect);
   if (leadsResult.error && shouldRetryLegacySelect(leadsResult.error.message)) leadsResult = await queryLeads(baseLeadSelect);
@@ -173,6 +179,9 @@ function mapInstallerLead(
   lead: DashboardLead,
   followUps: FollowUpRow[]
 ): InstallerLead {
+  const status: InstallerStage = normalizeLeadStatus(lead.status) ?? "unrecorded";
+  const contact = readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact);
+  const isInstallerRequest = installerWorklist({ status, contact }) === "requested";
   const annualSavings = Number(lead.annual_savings ?? lead.estimated_savings ?? 0);
   const panelCount = Number(lead.panel_count ?? 0);
   const systemSizeKw = Number(lead.system_size_kw ?? panelCount * 0.4);
@@ -224,7 +233,7 @@ function mapInstallerLead(
     createdAt: lead.created_at,
     email: lead.email,
     energyOffsetPct: Number(lead.energy_offset_pct ?? report.annualEnergyOffset),
-    followUpNotes: lead.follow_up_notes ?? "",
+    followUpNotes: isInstallerRequest ? lead.follow_up_notes ?? "" : "",
     followUpStatus: getFollowUpStatus(lead.follow_up_status, followUps),
     followUpSteps: mapFollowUpSteps(followUps),
     id: lead.id,
@@ -234,7 +243,8 @@ function mapInstallerLead(
     monthlyBill: Number(lead.monthly_bill ?? 0),
     name: lead.name,
     nextFollowUpAt: lead.next_follow_up_at,
-    contact: readDashboardContact(lead.installer_contact_consent, lead.preferred_contact_method, lead.best_time_to_contact),
+    contact,
+    installerBrief: isInstallerRequest ? readInstallerBrief(lead) : null,
     notes: lead.notes ?? "",
     panelCount: report.panelCount,
     pdfDownloaded: Boolean(lead.pdf_downloaded),
@@ -242,7 +252,7 @@ function mapInstallerLead(
     phone: lead.phone ?? "",
     roiYears: Number(lead.roi_years ?? report.estimatedRoiYears),
     solarScore,
-    status: normalizeLeadStatus(lead.status) ?? "unrecorded",
+    status,
     systemSizeKw,
     utilityBillUploaded: Boolean(lead.utility_bill_uploaded),
   };

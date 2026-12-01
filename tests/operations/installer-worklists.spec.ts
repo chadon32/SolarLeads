@@ -1,6 +1,58 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "playwright/test";
 
+test("installer finds the oldest open homeowner note, reads its context and exports the filtered list without sending outreach", async ({ page, isMobile }) => {
+  await page.goto("/dashboard/installer");
+  await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");
+  await page.getByRole("button", { name: "Start secure session" }).click();
+  const filter = page.getByRole("button", { name: "Open requests with homeowner notes (2)" });
+  await expect(filter).toHaveAttribute("aria-pressed", "false");
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(r.url()); });
+  await filter.click();
+  await expect(filter).toHaveAttribute("aria-pressed", "true");
+  const table = page.getByRole("table", { name: "Installer records" });
+  const names = table.locator("tbody tr > td:first-child");
+  await expect(names).toHaveText(["QA Homeowner 19", "QA Homeowner 07"]);
+  if (isMobile) {
+    await expect(table.getByRole("columnheader")).toHaveCount(3);
+    const fits = await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1);
+    expect(fits).toBe(true);
+    const target = await table.getByRole("button", { name: "View lead" }).first().boundingBox();
+    expect(target!.width).toBeGreaterThanOrEqual(44);
+    expect(target!.height).toBeGreaterThanOrEqual(44);
+  } else {
+    await expect(table.getByRole("columnheader", { name: "Annual savings" })).toBeVisible();
+  }
+  await table.getByRole("button", { name: "View lead" }).first().click();
+  const drawer = page.getByRole("dialog", { name: "QA Homeowner 19" });
+  const brief = drawer.getByRole("group", { name: "Conversation brief" });
+  await expect(brief).toContainText("Can I move the panels off the patio?");
+  await expect(brief).toContainText("Solar timeline: 3-6 months / Owns the home");
+  await expect(drawer.getByRole("link", { name: "Draft email" })).toHaveAttribute("href", "mailto:qa-19@example.test");
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  const file = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  const csv = await readFile((await (await file).path())!, "utf8");
+  const [, ...lines] = csv.trim().split(/\r?\n/);
+  expect(lines.map(line => line.split(",")[0])).toEqual(["QA Homeowner 19", "QA Homeowner 07"]);
+  expect(csv).not.toMatch(/patio|west roof|quote_notes|follow_up_notes/i);
+  await page.getByRole("textbox", { name: "Search records" }).fill("QA Homeowner 04");
+  await expect(names).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(filter).toHaveAttribute("aria-pressed", "false");
+  await filter.click();
+  const worklist = page.getByRole("combobox", { name: /Installer worklist/ });
+  await worklist.selectOption("report");
+  await expect(filter).toHaveCount(0);
+  await expect(table.getByRole("cell", { name: "QA Homeowner 02", exact: true })).toBeVisible();
+  const html = await page.content();
+  for (const marker of ["Private report-only QA note", "Private unknown-preference QA note", "Private test-record QA note"]) expect(html).not.toContain(marker);
+  await worklist.selectOption("requested");
+  await expect(filter).toHaveAttribute("aria-pressed", "false");
+  expect(writes).toEqual([]);
+});
+
 test("installer worklists isolate sales actions, totals and exports without contacting homeowners", async ({ page }) => {
   await page.goto("/dashboard/installer");
   await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");

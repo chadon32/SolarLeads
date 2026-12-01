@@ -29,6 +29,7 @@ import { trackEvent } from "@/lib/analytics";
 import { compareLeadPeriods } from "@/lib/lead-period-comparison";
 import { formatName } from "@/lib/name-format";
 import type { InstallerBrief } from "@/lib/installer-brief";
+import { InstallerConversationBrief } from "./installer-conversation-brief";
 import { ReminderAgenda, ReminderEditor } from "./dashboard-reminders";
 import {
   LEAD_SCORE_EXPLANATION,
@@ -1425,24 +1426,7 @@ function LeadDetailPanel({
 
       {lead.contact.request === "requested" && <section aria-label="Installer follow-up request" className="mt-5 rounded-card border border-ridge bg-night/50 p-4">
         <h3 className="text-base font-semibold text-ink">Installer follow-up requested</h3>
-        {lead.installerBrief && (
-          <div className="my-3 space-y-2 border-l-2 border-sky-200/40 pl-3" role="group" aria-label="Conversation brief">
-            {(lead.installerBrief.timeline || lead.installerBrief.ownership) && (
-              <p className="text-sm text-ink-muted">
-                {[
-                  lead.installerBrief.timeline && `Solar timeline: ${lead.installerBrief.timeline}`,
-                  lead.installerBrief.ownership === "Own" ? "Owns the home" : lead.installerBrief.ownership === "Rent" ? "Rents the home" : null,
-                ].filter(Boolean).join(" / ")}
-              </p>
-            )}
-            {lead.installerBrief.question && (
-              <>
-                <p className="text-sm font-semibold text-ink">In their own words</p>
-                <blockquote className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{lead.installerBrief.question}</blockquote>
-              </>
-            )}
-          </div>
-        )}
+        <InstallerConversationBrief brief={lead.installerBrief ?? null} />
         {lead.contact.preferredMethod === "Phone" && <p className="my-2 text-sm text-ink-muted">Preferred callback time: {lead.contact.callbackTime ?? "Not recorded"}</p>}
         {installerContactAction(lead) ? <InstallerContactLink lead={lead} /> :
           <p className="mt-1 text-sm text-ink-muted">No usable contact details for the requested method.</p>}
