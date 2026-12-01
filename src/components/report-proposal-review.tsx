@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { blankProposal, reviewProposal, type ReportBaseline } from "@/lib/report-proposal-review";
+import { PanelScheduleTool } from "./panel-schedule-tool";
 
 export function ReportProposalReview({ baseline }: { baseline: ReportBaseline }) {
   const [draft, setDraft] = useState(blankProposal);
+  const [resetKey, setResetKey] = useState(0);
   const firstField = useRef<HTMLInputElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -56,6 +58,11 @@ export function ReportProposalReview({ baseline }: { baseline: ReportBaseline })
           </div>;
         })}
       </div>
+      <PanelScheduleTool key={resetKey} worksheet={{ count: draft.panelCount, size: draft.systemSizeKw, onFill: (panels, kw) => {
+        const focusId = draft.panelCount.trim() ? "proposal-systemSizeKw" : "proposal-panelCount";
+        setDraft(previous => ({ ...previous, panelCount: previous.panelCount.trim() ? previous.panelCount : panels, systemSizeKw: previous.systemSizeKw.trim() ? previous.systemSizeKw : kw }));
+        document.getElementById(focusId)?.focus();
+      } }} />
       <p role="status" aria-atomic="true" className="mt-3 text-sm text-sky-100">
         {review.invalid ? "Correct the highlighted proposal values or leave them blank to download." :
           review.validCount ? review.comparisonCount + " of " + review.validCount + " entered values can be compared with the saved report." :
@@ -65,7 +72,7 @@ export function ReportProposalReview({ baseline }: { baseline: ReportBaseline })
         {review.worksheet && <a className="btn btn-secondary min-h-11 px-4 py-2.5" download="SolarTelligence-proposal-worksheet.txt"
           href={"data:text/plain;charset=utf-8," + encodeURIComponent(review.worksheet)}>Download proposal worksheet (.txt)</a>}
         {dirty && <button type="button" className="btn btn-secondary min-h-11 px-4 py-2.5"
-          onClick={() => { setDraft(blankProposal); firstField.current?.focus(); }}>Clear proposal</button>}
+          onClick={() => { setDraft(blankProposal); setResetKey(key => key + 1); firstField.current?.focus(); }}>Clear proposal</button>}
       </div>
       <p className="mt-3 max-w-2xl text-xs leading-5 text-slate-400">
         Your entries clear on refresh. They do not change the saved report, create a lead, or contact an installer.
