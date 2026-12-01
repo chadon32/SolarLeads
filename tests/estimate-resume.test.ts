@@ -12,7 +12,7 @@ function memory() {
 test("resume keeps only setup inputs, supports older saves and never extends expiry on read", () => {
   const store = memory(), now = Date.now();
   const legacy = { address: "123 Test Ln", monthlyBill: 231, panelCount: 17, latitude: 33, longitude: -111,
-    addBattery: true, inverterType: "optimizers", selectedPanelId: "rec-alpha-pure-rx", batteryOption: "powerwall3",
+    addBattery: true, inverterType: "optimizers" as const, selectedPanelId: "rec-alpha-pure-rx", batteryOption: "powerwall3",
     systemKw: 7, reportUrl: "private-token", email: "qa@example.test", savedAt: new Date(now).toISOString() };
   store.setItem(RESUME_KEY, JSON.stringify(legacy));
   const restored = readEstimate(store, now + RESUME_TTL - 1);
