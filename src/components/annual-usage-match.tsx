@@ -2,10 +2,11 @@ import { useMemo } from "react";
 import { AC_OUTPUT_SOURCE, annualEnergyMatch, annualMatchLabel, readAnnualUsage } from "@/lib/annual-usage-match";
 import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { getPanelFit, type SolarPanel } from "@/lib/solarPanels";
+import { AnnualLayoutFinder } from "./annual-layout-finder";
 
 export type UsageMatchDraft = {
   usage: string;
-  previous?: { count: number; moduleId: string; max: number };
+  previous?: { count: number; applied: number; moduleId: string; max: number; roof: RoofAnalysis };
 };
 const number = (value: number) => value.toLocaleString("en-US");
 
@@ -17,7 +18,8 @@ function LayoutMatch({ title, count, energy }: {
     <dd className="mt-1">
       <strong className="text-xl text-sky-100">{annualMatchLabel(energy.percent)}</strong> of annual use
       <span className="mt-1 block text-sm text-ink-muted">{number(energy.acKwh)} kWh estimated AC output per year.</span>
-      <span className="block text-sm text-ink-muted">{energy.gapKwh === 0 ? "Matches your annual total."
+      <span className="block text-sm text-ink-muted">{energy.gapKwh === 0 ? (energy.percent === 100 ? "Matches your annual total."
+        : `Less than 1 kWh ${energy.percent < 100 ? "below" : "above"} your annual total.`)
         : `${number(Math.abs(energy.gapKwh))} kWh ${energy.gapKwh < 0 ? "below" : "above"} your annual total.`}</span>
     </dd>
   </div>;
@@ -36,8 +38,13 @@ export function AnnualUsageMatch({ analysis, panel, currentCount, currentDc, max
   const maximum = maxFit && maxFit.maxPanelsFit === maxCount && usage.kind === "valid"
     ? annualEnergyMatch(maxFit.annualKwh, usage.kwh) : null;
   const previous = draft.previous;
-  const restore = previous && previous.moduleId === panel.id && previous.max === maxCount && currentCount === maxCount
-    && previous.count > 0 && previous.count < maxCount ? previous.count : null;
+  const restore = previous && previous.roof === analysis && previous.moduleId === panel.id && previous.max === maxCount && currentCount === previous.applied
+    && previous.count > 0 && previous.count <= maxCount && previous.count !== currentCount ? previous.count : null;
+  const tryLayout = (count: number) => {
+    if (!onApply || count === currentCount || count < 1 || count > maxCount) return;
+    onDraft({ ...draft, previous: { count: currentCount, applied: count, moduleId: panel.id, max: maxCount, roof: analysis } });
+    onApply(count);
+  };
   return <section aria-labelledby="annual-use-heading" className="min-w-0 rounded-card border border-ridge bg-night/50 p-4 sm:p-5">
     <h3 id="annual-use-heading" className="text-lg font-semibold text-ink">Can my roof match my annual electricity use?</h3>
     {!available ? <p className="mt-2 text-sm text-ink-muted">A Solar API production estimate for the current layout is needed to compare it with your usage.</p> : <>
@@ -60,9 +67,11 @@ export function AnnualUsageMatch({ analysis, panel, currentCount, currentDc, max
         className="mt-3 inline-flex min-h-11 items-center rounded-full border border-ridge px-4 text-sm font-semibold text-ink hover:border-sky-200"
         onClick={() => {
           if (restore !== null) { onDraft({ usage: draft.usage }); onApply(restore); }
-          else if (maximum) { onDraft({ ...draft, previous: { count: currentCount, moduleId: panel.id, max: maxCount } }); onApply(maxCount); }
+          else if (maximum) { tryLayout(maxCount); }
         }}>{restore !== null ? `Restore previous layout (${restore} panels)` : `Try roof maximum (${maxCount} panels)`}</button>}
       {current && <p className="mt-3 text-sm text-ink-muted">An annual energy match does not mean a zero bill or round-the-clock solar power.</p>}
+      {current && usage.kind === "valid" && <AnnualLayoutFinder key={panel.id + ":" + maxCount + ":" + usage.kwh}
+        analysis={analysis} panel={panel} maximum={maxCount} usageKwh={usage.kwh} currentCount={currentCount} onApply={onApply ? tryLayout : undefined} />}
       <details className="mt-2 text-sm text-ink-muted">
         <summary className="min-h-11 cursor-pointer py-3 font-semibold text-ink">How the comparison works</summary>
         <p className="leading-6">For this comparison, modeled panel output is multiplied by 85% to estimate usable AC energy, following the <a className="underline" href={AC_OUTPUT_SOURCE} target="_blank" rel="noreferrer">Google Solar API method</a>. Usage stays in this browser tab and clears on refresh. It does not change bill assumptions or go into your report. Trying a layout updates the panel count.</p>
