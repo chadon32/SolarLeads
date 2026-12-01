@@ -53,20 +53,21 @@ test("highlights invalid fields and clears corrected entries on mobile", async (
   await page.getByRole("button", { name: "Send my full report" }).last().click();
 
   const name = page.locator("#lead-name");
-  const ownership = page.locator("#lead-owns-home-or-rents");
+  const email = page.getByLabel("Email", { exact: true });
   await expect(name).toHaveAttribute("aria-invalid", "true");
-  await expect(ownership).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Owns home or rents")).toHaveCount(0);
   await expect(page.getByLabel("Callback number")).toHaveCount(0);
   await expect(name).toHaveClass(/bg-rose-950/);
-  await expect(ownership).toHaveClass(/bg-rose-950/);
+  await expect(email).toHaveClass(/bg-rose-950/);
   await expect(name).toHaveClass(/focus:border-rose/);
 
   await name.fill("Test Homeowner");
   await expect(name).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#lead-name-error")).toHaveCount(0);
-  await ownership.selectOption("Own");
-  await expect(ownership).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#lead-email-error")).toBeVisible();
+  await email.fill(TEST_EMAIL);
+  await expect(email).toHaveAttribute("aria-invalid", "false");
 });
 
 test("submits one mocked report request and preserves displayed report values", async ({
@@ -87,8 +88,6 @@ test("submits one mocked report request and preserves displayed report values", 
   });
 
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
   await expect(page.getByLabel("Name")).toHaveValue("Test Homeowner");
@@ -121,8 +120,6 @@ test("shows a clear recovery path when report email delivery fails", async ({
   await home.openReportForm();
 
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
   await page.getByRole("button", { name: "Send my full report" }).last().click();
@@ -178,8 +175,6 @@ test("keeps an in-flight bill out of normal submit until explicitly removed", as
   await home.openReportForm();
 
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill(TEST_EMAIL);
 

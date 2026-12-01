@@ -147,8 +147,6 @@ test("malformed lead response shows a recoverable error", async ({ page }) => {
   await home.openReadyEstimate();
   await home.openReportForm();
   await page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.getByLabel("Name").fill("Test Homeowner");
   await page.getByLabel("Email").fill("test-homeowner@example.test");
   await page.getByRole("button", { name: "Send my full report" }).last().click();

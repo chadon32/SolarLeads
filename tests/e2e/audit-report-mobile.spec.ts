@@ -36,8 +36,6 @@ test("393px homeowner can upload a bill and submit its claim with the report", a
   await home.openReportForm();
   await page.getByLabel("Name", { exact: true }).fill("Synthetic Homeowner");
   await page.getByLabel("Email", { exact: true }).fill(TEST_EMAIL);
-  await page.getByLabel("Owns home or rents").selectOption("Own");
-  await page.getByLabel("Solar timeline").selectOption("Just researching");
   await page.locator('input[type="file"]').setInputFiles({
     name: "synthetic-bill.pdf",
     mimeType: "application/pdf",

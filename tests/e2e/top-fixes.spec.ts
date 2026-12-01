@@ -92,13 +92,18 @@ test("the background video control sits in the footer, not over the content", as
 test("required report fields are marked and the bill range matches the bill", async ({ page }) => {
   await openEstimate(page, "&bill=200");
   await reportTab(page, "Send Report").click();
-  for (const name of ["Name", "Email", "Owns home or rents", "Solar timeline"]) {
+  for (const name of ["Name", "Email", "Address", "Average monthly electric bill"]) {
     await expect(page.getByLabel(name, { exact: true })).toHaveAttribute("aria-required", "true");
   }
   await expect(page.getByLabel("Callback number", { exact: true })).toHaveCount(0);
   await expect(page.getByText("* Required", { exact: false }).first()).toBeVisible();
   const bill = page.getByLabel("Average monthly electric bill", { exact: true });
   await expect(bill.locator("option:checked")).toHaveText("$200–$299");
+  await expect(page.getByLabel("Solar timeline")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Optional installer follow-up/ }).check();
+  for (const name of ["Owns home or rents", "Solar timeline", "Preferred contact method"]) {
+    await expect(page.getByLabel(name, { exact: true })).toHaveAttribute("aria-required", "true");
+  }
 });
 
 test("the results take keyboard focus when the estimate loads", async ({ page }) => {

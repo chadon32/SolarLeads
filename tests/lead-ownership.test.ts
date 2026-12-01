@@ -85,6 +85,7 @@ test("only a saved installer opt-in is a conversion and Fourfold failure does no
   const { buildRoofAnalysisProof } = await import("../src/lib/roof-analysis-proof");
   const leadId = "e7622e31-cac4-4598-a3eb-80531e9ae85b";
   const sequence: string[] = [];
+  const inserts: Record<string, unknown>[] = [];
   const conversions: Record<string, unknown>[] = [];
 
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -102,6 +103,7 @@ test("only a saved installer opt-in is a conversion and Fourfold failure does no
     if (url.pathname === "/rest/v1/leads" && method === "POST") {
       sequence.push("lead-insert");
       const inserted = JSON.parse(String(init?.body));
+      inserts.push(inserted);
       return Response.json({ ...inserted, id: leadId }, { status: 201 });
     }
     if (url.pathname === "/rest/v1/leads" && method === "PATCH") return new Response(null, { status: 204 });
@@ -111,6 +113,7 @@ test("only a saved installer opt-in is a conversion and Fourfold failure does no
   const analysis = TEST_ROOF_ANALYSIS as RoofAnalysis;
   const body = {
     name: "Test Request", email: "new@example.test", phone: "2025550147", address: TEST_ADDRESS,
+    ownsHome: "Own", solarTimeline: "1-3 months", notes: "Check my garage roof.",
     monthlyBill: 200, formStartedAt: Date.now() - 10000,
     signedRoofAnalysis: analysis,
     roofAnalysisProof: buildRoofAnalysisProof({ address: TEST_ADDRESS, analysis }),
@@ -125,11 +128,18 @@ test("only a saved installer opt-in is a conversion and Fourfold failure does no
   const responseBody = await response.json();
   assert.equal(responseBody.lead.id, leadId);
   assert.deepEqual(sequence, ["lead-insert"]);
+  for (const key of ["owns_home", "solar_timeline", "follow_up_notes", "quote_notes", "phone", "normalized_phone"]) {
+    assert.equal(inserts[0][key], null, key);
+  }
   const optedIn = await POST(new Request("http://localhost/api/leads", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, email: "second@example.test", installerContactConsent: true, preferredContactMethod: "Email" }),
   }));
   assert.equal(optedIn.status, 200, await optedIn.clone().text());
+  assert.equal(inserts[1].owns_home, body.ownsHome);
+  assert.equal(inserts[1].solar_timeline, body.solarTimeline);
+  assert.equal(inserts[1].quote_notes, body.notes);
+  assert.equal(inserts[1].phone, null, "Email follow-up does not need a callback number");
   assert.deepEqual(sequence, ["lead-insert", "lead-insert", "fourfold"]);
   assert.equal(conversions.length, 1);
   assert.deepEqual(Object.keys(conversions[0]).sort(), ["attributionKey", "eventId", "occurredAt"]);
