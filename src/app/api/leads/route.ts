@@ -140,7 +140,7 @@ const leadBodySchema = z.object({
   installerContactConsent: z.boolean().optional(),
   lat: finiteNumber.optional(),
   lng: finiteNumber.optional(),
-  monthlyBill: finiteNumber,
+  monthlyBill: finiteNumber.refine(isReasonableMonthlyBill),
   monthlySavings: finiteNumber.optional(),
   name: z.string().trim().min(2).max(100),
   netSystemCost: finiteNumber.optional(),
@@ -431,7 +431,7 @@ export async function POST(request: Request) {
       !isReasonableMonthlyBill(monthlyBill) ||
       panelCount === null ||
       panelCount < 1 ||
-      !estimatedSavings ||
+      estimatedSavings === null ||
       (reportSnapshot && !addressesMatch(address, reportSnapshot.address)) ||
       (quoteRequested && !preferredContactMethod) ||
       (quoteRequested &&

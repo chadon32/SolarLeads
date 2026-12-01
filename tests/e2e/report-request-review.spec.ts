@@ -1,7 +1,51 @@
 import { expect, test } from "playwright/test";
 import { TEST_ADDRESS, TEST_EMAIL, TEST_PHONE } from "../fixtures/test-data";
+import { leadSuccess } from "../fixtures/mock-api-responses";
 import { installSafeApiMocks } from "../helpers/network";
 import { HomeEstimatePage } from "./pages/home-estimate-page";
+
+for (const [raw, billValue, bucket] of [["$3,027.00", 3027, "$400 or more"], ["1", 1, "Under $100"]] as const) {
+  test("an exact $" + billValue + " survives correction, review and report generation", async ({ page }) => {
+    await installSafeApiMocks(page, billValue === 1 ? { leadPayload: { lead: {
+      ...leadSuccess.lead, monthlyBill: 1, estimatedSavings: 0,
+      reportSummary: { ...leadSuccess.lead.reportSummary, annualSavings: 0, monthlySavings: 0, paybackYears: null },
+    } } } : {});
+    const home = new HomeEstimatePage(page);
+    await home.openReadyEstimate();
+    await home.openReportForm();
+    const sends: Record<string, unknown>[] = [];
+    page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/leads") sends.push(r.postDataJSON()); });
+    await page.getByLabel("Name", { exact: true }).fill("QA Bill");
+    await page.getByLabel("Email", { exact: true }).fill(TEST_EMAIL);
+    const picker = page.getByLabel("Average monthly electric bill");
+    await picker.selectOption("Enter an exact amount");
+    const input = page.getByLabel("Exact monthly amount", { exact: true });
+    await input.fill("5001");
+    const send = page.getByRole("tabpanel", { name: "Send Report" }).getByRole("button", { name: "Send my full report" });
+    await send.click();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#lead-form-errors")).toBeFocused();
+    await page.locator("#lead-form-errors").getByRole("link", { name: /whole-dollar amount/ }).click();
+    await expect(input).toBeFocused();
+    await input.fill(raw);
+    const toggle = page.getByText("Review my report request", { exact: true });
+    await toggle.click();
+    const review = toggle.locator("..");
+    await expect(review).toContainText("$" + billValue.toLocaleString("en-US") + " per month");
+    await review.getByRole("button", { name: "Edit exact bill amount" }).click();
+    await expect(input).toBeFocused();
+    expect(sends).toHaveLength(0);
+    await send.click();
+    await expect(page).toHaveURL(/\/thank-you$/);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ monthlyBill: billValue, electricBillRange: bucket, reportSnapshot: { monthlyBill: billValue } });
+    if (billValue === 1) {
+      expect(sends[0].annualSavings).toBe(0);
+      await expect(page.getByText("Annual savings", { exact: true }).locator("..")).toContainText("$0");
+      await expect(page.getByText("No modeled payback", { exact: true })).toBeVisible();
+    }
+  });
+}
 
 test("review, edit, and send the same report details without opting into a call", async ({ page }) => {
   await installSafeApiMocks(page);

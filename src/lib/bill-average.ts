@@ -35,3 +35,9 @@ export function calculateBillAverage(history: History) {
     rounded < 1 || rounded > MAX_MONTHLY_BILL ? "range" : null;
   return { count, invalid, problem, monthlyBill: problem === null ? rounded : null };
 }
+
+export function readWholeMonthlyBill(raw: string): number | null {
+  const cents = readBillCents(raw);
+  return cents !== null && cents >= 100 && cents <= MAX_MONTHLY_BILL * 100 && cents % 100 === 0
+    ? cents / 100 : null;
+}

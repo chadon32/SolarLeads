@@ -63,7 +63,7 @@ export function deriveLeadSubmissionNumbers(
     positiveNumber(input.systemSizeKw) ??
     (panelCount ? roundTo((panelCount * panelWatts) / 1000, 2) : null);
   const annualSavings =
-    positiveNumber(metrics?.annualSavings) ?? positiveNumber(input.annualSavings);
+    nonNegativeNumber(metrics?.annualSavings) ?? nonNegativeNumber(input.annualSavings);
   const annualEnergyKwh =
     positiveNumber(metrics?.annualKwh) ??
     positiveNumber(input.annualEnergyKwh) ??
@@ -71,7 +71,7 @@ export function deriveLeadSubmissionNumbers(
   const monthlySavings =
     nonNegativeNumber(metrics?.monthlySavings) ??
     nonNegativeNumber(input.monthlySavings) ??
-    (annualSavings ? Math.round(annualSavings / 12) : null);
+    (annualSavings !== null ? Math.round(annualSavings / 12) : null);
   const batteryCost = input.batteryAdded
     ? nonNegativeNumber(input.batteryCost) ?? 0
     : 0;

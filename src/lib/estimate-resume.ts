@@ -1,4 +1,5 @@
 import type { InverterType } from "./solarPanels";
+import { MAX_MONTHLY_BILL } from "./bill-average";
 import { addressesMatch as sameRoof } from "./lead-validation";
 export { sameRoof };
 
@@ -31,7 +32,7 @@ function decode(value: unknown, now: number): SavedEstimate | null {
   const lat = number(v.latitude, -90, 90), lng = number(v.longitude, -180, 180);
   return {
     address: v.address.trim(), savedAt: v.savedAt,
-    monthlyBill: integer(v.monthlyBill, 1, 5000), panelCount: integer(v.panelCount, 0, 500),
+    monthlyBill: integer(v.monthlyBill, 1, MAX_MONTHLY_BILL), panelCount: integer(v.panelCount, 0, 500),
     addBattery: v.addBattery === true, batteryOption: id(v.batteryOption), selectedPanelId: id(v.selectedPanelId),
     inverterType: v.inverterType === "string" || v.inverterType === "microinverters" || v.inverterType === "optimizers" ? v.inverterType : undefined,
     ...(lat !== undefined && lng !== undefined ? { latitude: lat, longitude: lng } : {}),
