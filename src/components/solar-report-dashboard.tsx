@@ -12,7 +12,8 @@ import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { RedactedScenarioShareCard } from "@/components/redacted-scenario-share-card";
 import { InstallerQuoteComparison, ScenarioComparison, type EstimateSnapshot } from "@/components/estimate-planning-tools";
 import type { CashQuoteDraft } from "@/lib/installer-quote-comparison";
-import { InstallerVisitAgenda, type VisitCalendarDraft, type VisitTopicId } from "@/components/installer-visit-agenda";
+import { InstallerVisitAgenda, type VisitCalendarDraft } from "@/components/installer-visit-agenda";
+import type { VisitTopicId } from "@/lib/site-visit-questions";
 import { EMPTY_VISIT } from "@/lib/site-visit-calendar";
 import { billOptionsIncluding } from "@/lib/monthly-bill-options";
 import { BillAverageCalculator } from "@/components/bill-average-calculator";
@@ -80,7 +81,7 @@ type SolarReportDashboardProps = {
   batteryOption?: string;
   selectedInverterType?: InverterType;
   selectedPanelId?: string;
-  sendReportContent?: ReactNode;
+  renderReportForm?: (topics: readonly VisitTopicId[]) => ReactNode;
 };
 
 export type DetailTab = "overview" | "roof" | "panels" | "savings" | "financing" | "send";
@@ -134,7 +135,7 @@ export function SolarReportDashboard({
   batteryOption,
   selectedInverterType = "string",
   selectedPanelId,
-  sendReportContent,
+  renderReportForm,
 }: SolarReportDashboardProps) {
   const monthlyBill = externalMonthlyBill;
   const [internalActiveTab, setInternalActiveTab] = useState<DetailTab>("overview");
@@ -262,7 +263,7 @@ export function SolarReportDashboard({
         aria-labelledby={`report-tab-${activeTab}`}
         className="mt-4"
       >
-          {sendReportContent && (activeTab === "savings" || activeTab === "financing") && (
+          {renderReportForm && (activeTab === "savings" || activeTab === "financing") && (
             <aside aria-label="Installer review" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-ridge bg-night/50 px-4 py-3">
               <div>
                 <p className="font-semibold text-ink">Want an installer to check these numbers?</p>
@@ -292,7 +293,7 @@ export function SolarReportDashboard({
               analysis={analysis}
               values={values}
             >
-              <InstallerVisitAgenda selected={visitTopics} onChange={setVisitTopics} schedule={visitSchedule} onSchedule={setVisitSchedule} />
+              <InstallerVisitAgenda selected={visitTopics} onChange={setVisitTopics} schedule={visitSchedule} onSchedule={setVisitSchedule} onReviewOptions={renderReportForm ? openSendReport : undefined} />
             </RoofShadeTab>
           ) : null}
           {activeTab === "panels" ? (
@@ -347,7 +348,7 @@ export function SolarReportDashboard({
             </FinancingTab>
           ) : null}
           <div hidden={activeTab !== "send"}>
-            {reportFormOpened ? <SendReportTab sendReportContent={sendReportContent} /> : null}
+            {reportFormOpened ? <SendReportTab sendReportContent={renderReportForm?.(visitTopics)} /> : null}
           </div>
       </div>
     </section>

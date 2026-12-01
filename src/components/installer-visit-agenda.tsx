@@ -1,23 +1,15 @@
 import { siteVisitCalendar, VISIT_DURATIONS, type VisitSchedule } from "@/lib/site-visit-calendar";
-
-const topics = [
-  ["roof", "Roof condition and usable space", "Which roof sections, obstructions, setbacks, or repairs would change my proposed layout?"],
-  ["electrical", "Electrical service capacity and utility approval", "Does my electrical service need upgrades, and what steps does my utility require before connecting?"],
-  ["production", "Sunlight and expected production", "What first-year production in kWh do you expect after shade and other losses? Which assumptions differ from this preliminary model?"],
-  ["bill", "Bill savings and export credits", "Which utility plan, fixed charges, and export credits did you use to estimate my bill after solar?"],
-  ["equipment", "Equipment, warranties, and final price", "Can I get the equipment models, warranties, and itemized cash price in writing, with storage and roof work shown separately?"],
-] as const;
-
-export type VisitTopicId = (typeof topics)[number][0];
+import { questionsFor, visitTopics as topics, type VisitTopicId } from "@/lib/site-visit-questions";
 export type VisitCalendarDraft = VisitSchedule & { file?: { id: string; created: string } };
 
-export function InstallerVisitAgenda({ selected, onChange, schedule, onSchedule }: {
+export function InstallerVisitAgenda({ selected, onChange, schedule, onSchedule, onReviewOptions }: {
   selected: VisitTopicId[];
   onChange: (topics: VisitTopicId[]) => void;
   schedule: VisitCalendarDraft;
   onSchedule: (schedule: VisitCalendarDraft) => void;
+  onReviewOptions?: () => void;
 }) {
-  const questions = topics.filter(([id]) => selected.includes(id));
+  const questions = questionsFor(selected);
   const summary = `${questions.length} of ${topics.length} topics selected`;
   const agenda = [
     "SolarTelligence | My installer site visit", "",
@@ -54,6 +46,10 @@ export function InstallerVisitAgenda({ selected, onChange, schedule, onSchedule 
           className="mt-3 inline-flex min-h-11 items-center rounded-full border border-ridge px-4 text-sm font-semibold text-ink hover:border-sky-200">
           Download site visit agenda
         </a>
+        {onReviewOptions && <div className="mt-3 rounded-card border border-ridge p-3">
+          <p className="text-sm leading-6 text-ink-muted">Want an installer to answer these? Open the report form, choose installer follow-up, then add the questions you want to your note. Nothing is sent by opening the form.</p>
+          <button type="button" className="min-h-11 text-sm font-semibold text-sky-100 underline underline-offset-4" onClick={onReviewOptions}>Review report and follow-up options</button>
+        </div>}
         <details className="mt-3 border-t border-ridge">
           <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">Add this agenda to my calendar</summary>
           <p className="text-sm leading-6 text-ink-muted">For a visit you have already arranged. The file includes your selected questions. It does not book a visit or send an invitation.</p>
