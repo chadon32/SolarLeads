@@ -365,6 +365,7 @@ test(
       "href",
       leadSuccess.lead.reportUrl
     );
+    await expect(page.getByRole("button", { name: "Download PDF", exact: true })).toBeVisible();
     await expect(page.getByText(/Browser storage was unavailable/i)).toBeVisible();
     await expect(page.getByText(/Network error/i)).toHaveCount(0);
     expect(leadRequests).toBe(1);

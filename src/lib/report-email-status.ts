@@ -25,7 +25,7 @@ export function getReportEmailDeliveryCopy(
     case "unconfirmed":
       return {
         title: "We couldn't confirm email delivery",
-        message: "Your report is saved. Use the secure report link here; the email may still arrive. You don't need to submit another request.",
+        message: "Your report was saved. The email may still arrive; you don't need to submit it again.",
       };
     case "sent":
       return {
@@ -36,13 +36,13 @@ export function getReportEmailDeliveryCopy(
       return {
         title: "We couldn't send your report email",
         message:
-          "Your report is saved and ready. Use the secure report link here to open it.",
+          "Your report was saved, but the email could not be sent. See the report options on this receipt.",
       };
     case "unavailable":
       return {
         title: "Email delivery is unavailable",
         message:
-          "Your report is saved and ready. Use the secure report link here to open it.",
+          "Your report was saved without an email confirmation.",
       };
   }
 }

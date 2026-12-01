@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
-  FileText,
   Mail,
   MapPin,
   SunMedium,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { EstimateInvite } from "@/components/estimate-invite";
+import { ReceiptReportActions } from "@/components/receipt-report-actions";
 import { BEST_TIME_OPTIONS } from "@/lib/lead-form-values";
 import {
   APP_LEAD_DISCLOSURE_COPY,
@@ -144,12 +144,12 @@ export function ThankYouClient() {
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1 text-xs font-semibold text-emerald-100">
                 <CheckCircle2 className="h-4 w-4" />
-                {summary.quoteRequested ? "Request received" : "Report ready"}
+                {summary.quoteRequested ? "Request received" : "Report saved"}
               </span>
               <h1 className="mt-5 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
                 {summary.quoteRequested
                   ? `Your quote request was received${nameSuffix}.`
-                  : `Your solar report is ready${nameSuffix}.`}
+                  : `Your solar report was saved${nameSuffix}.`}
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-7 text-slate-300">
                 {summary.quoteRequested
@@ -160,6 +160,7 @@ export function ThankYouClient() {
                     ? `We emailed your personalized ${APP_NAME} report. No installer follow-up was requested.`
                     : `${emailDeliveryCopy.message} No installer follow-up was requested.`}
               </p>
+              <ReceiptReportActions reportUrl={summary.reportUrl} />
               <p className="mt-4 rounded-card border border-white/8 bg-slate-950/28 px-4 py-3 text-sm leading-6 text-slate-300">
                 {APP_PRIVACY_COPY}
               </p>
@@ -230,17 +231,6 @@ export function ThankYouClient() {
                 />
               </div>
 
-              {summary.reportUrl ? (
-                <a
-                  href={summary.reportUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-primary mt-5 w-full gap-2 px-5 py-3"
-                >
-                  <FileText className="h-4 w-4" />
-                  Open PDF report
-                </a>
-              ) : null}
             </article>
 
             <article className="rounded-card border border-white/10 bg-slate-950/42 p-5">

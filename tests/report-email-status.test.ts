@@ -20,7 +20,7 @@ test("report email status distinguishes sent, rejected, and skipped delivery", (
 });
 
 test("report email copy is truthful and gives a next step", () => {
-  assert.match(getReportEmailDeliveryCopy("failed").message, /secure report link/);
+  assert.match(getReportEmailDeliveryCopy("failed").message, /report options on this receipt/);
   assert.match(getReportEmailDeliveryCopy("unavailable").title, /unavailable/);
   assert.equal(normalizeReportEmailDeliveryStatus("delayed"), "unavailable");
   assert.equal(normalizeReportEmailDeliveryStatus("sent"), "sent");

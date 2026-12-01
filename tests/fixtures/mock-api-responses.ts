@@ -70,7 +70,7 @@ export const leadSuccess = {
       paybackYears: 8.8,
       systemSizeKw: 8,
     },
-    reportUrl: "/report/00000000-0000-4000-8000-000000000001?exp=4102444800&token=test",
+    reportUrl: `/report/00000000-0000-4000-8000-000000000001?exp=4102444800000&token=${"a".repeat(64)}`,
     updatedExisting: false,
     utilityBillUploaded: false,
   },
