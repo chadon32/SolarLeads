@@ -901,6 +901,15 @@ export function HomeClient({
                 monthlyBill={monthlyBill}
                 onPanelCountChange={setActivePanelCount}
                 onMonthlyBillChange={applyMonthlyBill}
+                onApplySetup={setup => {
+                  // Restore inputs together; the normal estimator recalculates every output.
+                  applyMonthlyBill(setup.monthlyBill);
+                  setSelectedPanelId(setup.panelId);
+                  setActivePanelCount(setup.panelCount);
+                  setSelectedInverterType(setup.inverterType);
+                  setAddBattery(setup.batteryId !== null);
+                  if (setup.batteryId !== null) setBatteryOption(setup.batteryId);
+                }}
                 showSavingsBillPicker={nativeApp}
                 onTabChange={setReportTab}
                 selectedInverterType={selectedInverterType}
