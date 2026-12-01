@@ -79,6 +79,10 @@ export function ReceiptReportActions({ reportUrl }: { reportUrl?: string }) {
       </a>
     </div>
     <p role="status" aria-atomic="true" className="text-sm leading-6 text-ink-muted not-empty:mt-2">{notice}</p>
+    <a href={links.viewer + "#proposal-worksheet"} target="_blank" rel="noreferrer"
+      className="mt-1 inline-flex min-h-11 items-center text-sm font-semibold text-sky-100 underline underline-offset-4">
+      Compare an installer proposal with this report
+    </a>
     <p className="mt-2 text-sm leading-6 text-ink-muted">
       Save a copy before your private link expires on{" "}
       <time dateTime={expiry.toISOString()}>{expiry.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time> (your local time).

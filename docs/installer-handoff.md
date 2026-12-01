@@ -1,5 +1,7 @@
 # Measuring the installer handoff
 
+**Compare an installer proposal** on a valid receipt opens the worksheet in the saved report. Enter any available panel count, DC capacity, and first-year production to compare with the recorded estimate, or download the blank worksheet before the conversation. The text file contains design measurements and questions only. Entries clear on refresh; no consent, lead, PDF, email, or installer notification is created. Missing stored measurements stay unknown. A difference is not a quality rating. The preview reads saved summary fields rather than fetching or regenerating the full roof model.
+
 The homeowner receipt offers **Download PDF** and a separate report viewer. The same actions are available in the inline confirmation when session storage is unavailable. Both use the original signed access and expiry, whether or not email delivery succeeded. Opening a receipt does not generate a PDF. A download error leaves the receipt intact; downloading never sends another message or requests installer contact.
 
 After a completed estimate, a homeowner can request just the PDF by adding their name and email. The analyzed address and electric bill range are prefilled and remain visible. Home ownership, purchase timeline and installer notes appear only when follow-up is requested. Turning follow-up off clears those answers. The API also discards them without explicit consent and only retains a callback number for phone follow-up.

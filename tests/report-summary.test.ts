@@ -6,7 +6,7 @@ import { makePdfLead } from "./helpers/pdf-fixture";
 test("report preview keeps absent measurements unknown", () => {
   const summary = buildSavedReportSummary({}, null);
   assert.deepEqual(summary, {
-    annualSavings: null, systemSizeKw: null, panelCount: null, roiYears: null, energyOffset: null,
+    annualKwh: null, annualSavings: null, systemSizeKw: null, panelCount: null, roiYears: null, energyOffset: null,
   });
   assert.equal(formatSavedReportValue(summary.energyOffset, "percent"), "Unavailable");
   assert.equal(formatSavedReportValue(summary.systemSizeKw, "kw"), "Unavailable");
@@ -32,4 +32,12 @@ test("legacy preview uses recorded savings without inventing system size or payb
   assert.equal(summary.roiYears, null);
   assert.equal(formatSavedReportValue(0, "years"), "Unavailable");
   assert.equal(formatSavedReportValue(8.2, "kw"), "8.2 kW");
+});
+
+test("saved production is not recalculated or taken from a different panel layout", () => {
+  const stored = { annual_energy_kwh: 12345, panel_count: 22 };
+  assert.equal(buildSavedReportSummary(stored, { metrics: { annualKwh: 0 } }).annualKwh, 0);
+  assert.equal(buildSavedReportSummary(stored, { panelCount: "22", metrics: { panelCount: 30, annualKwh: 21000 } }).annualKwh, 12345);
+  assert.equal(buildSavedReportSummary(stored, { metrics: { annualKwh: "13,000" } }).annualKwh, 12345);
+  assert.equal(buildSavedReportSummary({}, { metrics: { annualKwh: -1 } }).annualKwh, null);
 });

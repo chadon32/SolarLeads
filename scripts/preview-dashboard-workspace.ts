@@ -124,6 +124,10 @@ const fixtureServer = createServer(async (request, response) => {
       total ? `0-${Math.min(total, limit) - 1}/${total}` : "*/0",
     );
     const projected = matching.slice(0, limit).map((lead) => {
+      if (url.searchParams.get("select")?.includes("snapshot_readiness:")) {
+        const { report_snapshot, ...record } = lead;
+        return { ...record, snapshot_metrics: report_snapshot.metrics, snapshot_panel_count: null, snapshot_readiness: null };
+      }
       if (!url.searchParams.get("select")?.includes("snapshot_version:"))
         return lead;
       const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, next_follow_up_at, ...record } = lead;
