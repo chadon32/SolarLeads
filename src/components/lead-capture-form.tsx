@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import Script from "next/script";
 import { FileCheck2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ReceiptReportActions } from "@/components/receipt-report-actions";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { trackEvent } from "@/lib/analytics";
 import { normalizeFourfoldAttributionKey } from "@/lib/attribution";
@@ -1050,19 +1051,8 @@ function SavedReportConfirmation({
           confirmation is kept on this page and no second request is needed.
         </p>
       ) : null}
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <a
-          href={lead.reportUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="btn btn-primary min-h-12 px-5 py-3"
-        >
-          Open PDF report
-        </a>
-        <p className="text-sm text-slate-300">
-          Saved for {formatDisplayAddress(lead.address)}.
-        </p>
-      </div>
+      <ReceiptReportActions reportUrl={lead.reportUrl} />
+      <p className="mt-3 text-sm text-slate-300">Saved for {formatDisplayAddress(lead.address)}.</p>
     </section>
   );
 }

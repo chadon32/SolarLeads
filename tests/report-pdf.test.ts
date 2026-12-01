@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PDFDocument, PDFPage, type PDFPageDrawTextOptions } from "pdf-lib";
+import { getReceiptReportLinks } from "../src/lib/receipt-report-links";
 import { calculateSolarReadinessScore } from "../src/lib/solar-advisor";
 import { installPdfFixture, makePdfLead, pdfFixtureRequest, PDF_TEST_ID } from "./helpers/pdf-fixture";
 
@@ -17,6 +18,29 @@ test("PDF download generates a protected, ten-page document offline", async () =
     const pdf = await PDFDocument.load(await response.arrayBuffer());
     assert.equal(pdf.getPageCount(), 10);
     assert.match(pdf.getTitle() ?? "", /Solartelligence/i);
+    assert.equal(fixture.updates.length, 1);
+  } finally { fixture.restore(); }
+});
+
+test("the homeowner receipt downloads the signed report without dashboard access and cannot renew an expired link", async () => {
+  const fixture = installPdfFixture();
+  try {
+    const { GET } = await import("../src/app/api/report/pdf/route");
+    const { buildReportViewerPath } = await import("../src/lib/report-access");
+    for (const valid of [true, false]) {
+      const expiresAt = Date.now() + (valid ? 60_000 : -60_000);
+      const links = getReceiptReportLinks(buildReportViewerPath(PDF_TEST_ID, { expiresAt }));
+      assert.ok(links);
+      assert.equal(links.expiresAt, expiresAt);
+      const response = await GET(new Request(new URL(links.download, "http://localhost")));
+      if (!valid) {
+        assert.ok([403, 410].includes(response.status));
+        continue;
+      }
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-disposition") ?? "", /^attachment;/);
+      assert.equal((await PDFDocument.load(await response.arrayBuffer())).getPageCount(), 10);
+    }
     assert.equal(fixture.updates.length, 1);
   } finally { fixture.restore(); }
 });

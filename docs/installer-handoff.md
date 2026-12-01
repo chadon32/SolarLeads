@@ -1,5 +1,7 @@
 # Measuring the installer handoff
 
+The homeowner receipt offers **Download PDF** and a separate report viewer. The same actions are available in the inline confirmation when session storage is unavailable. Both use the original signed access and expiry, whether or not email delivery succeeded. Opening a receipt does not generate a PDF. A download error leaves the receipt intact; downloading never sends another message or requests installer contact.
+
 After a completed estimate, a homeowner can request just the PDF by adding their name and email. The analyzed address and electric bill range are prefilled and remain visible. Home ownership, purchase timeline and installer notes appear only when follow-up is requested. Turning follow-up off clears those answers. The API also discards them without explicit consent and only retains a callback number for phone follow-up.
 
 The Savings and Financing shortcuts open the existing report form. Neither checks the contact box nor submits a request. Report-only and email follow-up do not require a phone number. For a callback, the homeowner supplies a number and chooses a time. A callback preference is not an appointment.

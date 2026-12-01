@@ -126,7 +126,8 @@ test("shows a clear recovery path when report email delivery fails", async ({
 
   await expect(page).toHaveURL(/\/thank-you$/, { timeout: 15_000 });
   await expect(page.getByText(/couldn't send your report email/i)).toBeVisible();
-  await expect(page.getByText(/your report is saved and ready/i).first()).toBeVisible();
+  await expect(page.getByText(/the email could not be sent/i).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download PDF", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open PDF report" })).toHaveAttribute(
     "href",
     /\/report\//
