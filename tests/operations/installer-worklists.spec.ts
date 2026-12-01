@@ -1,6 +1,55 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "playwright/test";
 
+test("planner filters by requested callback window, exports only the call sheet and never starts outreach", async ({ page, isMobile }) => {
+  await page.goto("/dashboard/installer");
+  await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");
+  await page.getByRole("button", { name: "Start secure session" }).click();
+  const planner = page.getByRole("button", { name: /^Phone callbacks/ });
+  await expect(planner).toHaveText("Phone callbacks (3)");
+  const writes: string[] = [];
+  page.on("request", req => { if (new URL(req.url()).pathname.startsWith("/api/") && req.method() !== "GET") writes.push(req.url()); });
+  await planner.click();
+  const windows = page.getByRole("combobox", { name: /Preferred callback window/ });
+  const table = page.getByRole("table", { name: "Installer records" });
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("QA Homeowner 25");
+  if (isMobile) expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
+  await windows.selectOption("Morning");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Prefers: Morning");
+  await rows.first().getByRole("button", { name: "View lead" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("link", { name: "Call homeowner" })).toHaveAttribute("href", "tel:+12025550147");
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  const file = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export call list" }).click();
+  const download = await file;
+  expect(download.suggestedFilename()).toBe("installer-callbacks.csv");
+  const csv = await readFile((await download.path())!, "utf8");
+  const [header, ...lines] = csv.trim().split(/\r?\n/);
+  expect(header).toBe("name,phone,preferred_callback_window,status,last_contacted_at,team_reminder_at");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("QA Homeowner 49,(202) 555-0147,Morning");
+  expect(csv).not.toMatch(/example\.test|Test Way|Homeowner 04/);
+  await windows.selectOption("Evening");
+  await expect(page.getByText("No phone callbacks in this window.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export call list" })).toBeDisabled();
+  await windows.selectOption("Not recorded");
+  await expect(rows.first()).toContainText("No callback window recorded");
+  await page.getByRole("textbox", { name: "Search records" }).fill("no matching person");
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(planner).toHaveAttribute("aria-pressed", "false");
+  await planner.click();
+  await expect(windows).toHaveValue("all");
+  await page.getByRole("combobox", { name: /Installer worklist/ }).selectOption("report");
+  await expect(planner).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export call list" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("installer triages due reminders, clears and reschedules a team task without sending outreach", async ({ page, isMobile }) => {
   await page.goto("/dashboard/installer");
   await page.getByLabel("Dashboard access token").fill("dashboard-workspace-local-qa");

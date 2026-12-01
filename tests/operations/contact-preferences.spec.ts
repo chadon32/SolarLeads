@@ -20,7 +20,7 @@ test("overview, filtered pipeline, details and CSV agree on explicit installer r
   const [header, ...rows] = csv.trim().split(/\r?\n/);
   expect(header).toContain("installer_contact_request,preferred_installer_contact_method");
   expect(rows).toHaveLength(22);
-  for (const line of rows) expect(line).toMatch(/,Installer contact requested,(Email,|Phone,(Weekend)?)$/);
+  for (const line of rows) expect(line).toMatch(/,Installer contact requested,(Email,|Phone,(Weekend|Morning)?)$/);
   expect(rows.some(line => line.endsWith(",Phone,Weekend"))).toBe(true);
   expect(csv).not.toContain("Can my detached garage");
   const search = page.getByRole("textbox", { name: "Search leads" });
