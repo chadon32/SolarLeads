@@ -30,6 +30,7 @@ import type { LeadScoreLabel } from "@/lib/lead-scoring";
 import { installerContactAction, type readDashboardContact } from "@/lib/dashboard-contact";
 import { ReminderEditor } from "./dashboard-reminders";
 import { installerReminderQueues, savedReminderLabel } from "@/lib/lead-reminder";
+import { CALLBACK_WINDOWS, callbackWindow, installerCallbackPlan, type CallbackWindow } from "@/lib/installer-callbacks";
 
 export type InstallerLeadStatus = InstallerStage;
 
@@ -144,7 +145,9 @@ export function InstallerDashboard({
 }: InstallerDashboardProps) {
   const [leadItems, setLeadItems] = useState(leads);
   const [worklist, setWorklist] = useState<InstallerWorklist>("requested");
-  const [focus, setFocus] = useState<"all" | "notes" | "due" | "unscheduled">("all");
+  const [focus, setFocus] = useState<"all" | "notes" | "due" | "unscheduled" | "callbacks">("all");
+  const [windowFilter, setWindowFilter] = useState<"all" | CallbackWindow>("all");
+  const callbackPlan = useMemo(() => installerCallbackPlan(leadItems), [leadItems]);
   const [clock, setClock] = useState(asOf);
   useEffect(() => {
     const tick = () => { if (!document.hidden) setClock(new Date().toISOString()); };
@@ -184,6 +187,7 @@ export function InstallerDashboard({
   );
 
   const focusedLeads = worklist !== "requested" || focus === "all" ? leadItems : focus === "notes" ? conversations :
+    focus === "callbacks" ? (windowFilter === "all" ? callbackPlan.all : callbackPlan.byWindow[windowFilter]) :
     focus === "unscheduled" ? reminders.unscheduled : dueLeads;
   const focusedTotal = focus === "all" || worklist !== "requested" ? stats.counts[worklist] : focusedLeads.length;
   const filteredLeads = useMemo(() => {
@@ -243,6 +247,7 @@ export function InstallerDashboard({
 
   function resetFilters() {
     setFocus("all");
+    setWindowFilter("all");
     setSearch("");
     setLeadScoreFilter("all");
     setCityFilter("all");
@@ -384,7 +389,14 @@ export function InstallerDashboard({
   };
 
   const exportCsv = () => {
-    const rows = [
+    const callList = worklist === "requested" && focus === "callbacks";
+    const rows = callList ? [
+      ["name", "phone", "preferred_callback_window", "status", "last_contacted_at", "team_reminder_at"],
+      ...filteredLeads.map(lead => [
+        lead.name, lead.phone, callbackWindow(lead.contact.callbackTime), getStatusLabel(lead.status),
+        lead.lastContactedAt ?? "", lead.nextFollowUpAt ?? "",
+      ]),
+    ] : [
       [
         "name",
         "address",
@@ -403,6 +415,7 @@ export function InstallerDashboard({
         "next_follow_up_at",
         "worklist",
         "preferred_contact_method",
+        "preferred_callback_window",
         "created_at",
       ],
       ...filteredLeads.map((lead) => [
@@ -423,6 +436,7 @@ export function InstallerDashboard({
         lead.nextFollowUpAt ?? "",
         WORKLISTS[installerWorklist(lead)].label,
         worklist === "requested" ? lead.contact.preferredMethod ?? "" : "",
+        worklist === "requested" && lead.contact.preferredMethod === "Phone" ? lead.contact.callbackTime ?? "" : "",
         lead.createdAt,
       ]),
     ];
@@ -432,7 +446,7 @@ export function InstallerDashboard({
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `installer-${worklist}.csv`;
+    anchor.download = callList ? "installer-callbacks.csv" : `installer-${worklist}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -473,7 +487,7 @@ export function InstallerDashboard({
               className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/[0.1]"
             >
               <FileDown className="h-4 w-4" aria-hidden="true" />
-              Export CSV
+              {focus === "callbacks" ? "Export call list" : "Export CSV"}
             </button>
             <a
               href="/dashboard"
@@ -523,12 +537,22 @@ export function InstallerDashboard({
               ["notes", "Open requests with homeowner notes", conversations.length],
               ["due", "Reminders due by tonight", reminders.due.length],
               ["unscheduled", "No reminder set", reminders.unscheduled.length],
+              ["callbacks", "Phone callbacks", callbackPlan.all.length],
             ] as const).map(([key, label, count]) => <button key={key} type="button" aria-pressed={focus === key} aria-controls="installer-records"
-              onClick={() => setFocus(current => current === key ? "all" : key)}
+              onClick={() => { setWindowFilter("all"); setFocus(current => current === key ? "all" : key); }}
               className="min-h-11 rounded-full border border-white/15 px-4 text-sm font-semibold text-slate-200 hover:border-cyan-200 focus-visible:outline-cyan-200 aria-pressed:border-cyan-200 aria-pressed:bg-cyan-100 aria-pressed:text-slate-950">
               {label} ({count})
             </button>)}
             {focus === "notes" && <p className="basis-full text-xs leading-5 text-slate-300">Oldest submissions first. A note does not mean a reply is overdue.</p>}
+            {focus === "callbacks" && <div className="flex basis-full flex-wrap items-center gap-3 rounded-xl border border-cyan-200/15 bg-slate-950/35 p-3">
+              <FilterSelect label="Preferred callback window" value={windowFilter}
+                onChange={value => setWindowFilter(CALLBACK_WINDOWS.find(item => item === value) ?? "all")}
+                options={[
+                  { value: "all", label: "All windows (" + callbackPlan.all.length + ")" },
+                  ...CALLBACK_WINDOWS.map(value => ({ value, label: value + " (" + callbackPlan.byWindow[value].length + ")" })),
+                ]} />
+              <p className="max-w-xl text-sm leading-6 text-slate-300">Open requests with a phone preference and a usable callback number, oldest first. These are preferences, not booked appointments. Check the contact history before calling.</p>
+            </div>}
             {focus === "due" && <p className="basis-full text-xs leading-5 text-slate-300">Overdue reminders and those due before midnight in Phoenix, earliest first. These are team tasks, not appointments.</p>}
             {focus === "unscheduled" && <p className="basis-full text-xs leading-5 text-slate-300">Open requests with no saved team reminder, oldest submission first. Open a record to schedule one.</p>}
             {(focus === "due" || focus === "unscheduled") && reminders.unavailable > 0 &&
@@ -626,6 +650,10 @@ export function InstallerDashboard({
                     className="cursor-pointer bg-white/[0.025] transition hover:bg-cyan-300/8"
                   >
                     <td data-compact="" className="px-2 py-3 font-semibold text-white [overflow-wrap:anywhere] md:px-3">{lead.name}
+                      {focus === "callbacks" && <span className="mt-1 block text-xs font-normal text-cyan-100">
+                        {lead.contact.callbackTime ? "Prefers: " + lead.contact.callbackTime : "No callback window recorded"}
+                        {lead.lastContactedAt ? " / Last contacted: " + formatOptionalDate(lead.lastContactedAt) : ""}
+                      </span>}
                       {focus === "due" && <span className="mt-1 block text-xs font-normal text-cyan-100">
                         {dueRows.get(lead.id)?.group} · {savedReminderLabel(lead.nextFollowUpAt)}
                       </span>}
@@ -717,6 +745,7 @@ export function InstallerDashboard({
                 <div>
                   <p className="text-lg font-semibold text-white">
                     {focus === "notes" && !focusedTotal ? "No open installer requests have a homeowner note yet." :
+                      focus === "callbacks" && !focusedTotal ? (callbackPlan.all.length ? "No phone callbacks in this window." : "No open requests with a usable callback number and phone opt-in.") :
                       focus === "due" && !focusedTotal ? "No known reminders due by tonight." :
                       focus === "unscheduled" && !focusedTotal ? "No requests to schedule among the open records with available reminder data." :
                       stats.counts[worklist] ? "No records match these filters." : "No records in this worklist yet."}
