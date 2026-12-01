@@ -856,15 +856,6 @@ export function HomeClient({
               : "px-5 pb-8 sm:px-7 md:px-10 lg:px-12"
           }`}
         >
-          {!nativeApp && reportMetrics && !monthlyBillError ? (
-            <div className="mb-4">
-              <EstimateResume setup={{
-                address: selectedAddress, monthlyBill, panelCount: reportMetrics.panelCount,
-                addBattery, batteryOption, inverterType: selectedInverterType, selectedPanelId,
-                latitude: selectedLocation?.lat, longitude: selectedLocation?.lng,
-              }} />
-            </div>
-          ) : null}
           {monthlyBillError && hasValidAnalysis ? (
             <div
               id="monthly-bill-error"
@@ -940,6 +931,13 @@ export function HomeClient({
               />
             ) : null}
           </div>
+          {!nativeApp && reportMetrics && !monthlyBillError ? (
+            <EstimateResume setup={{
+              address: selectedAddress, monthlyBill, panelCount: reportMetrics.panelCount,
+              addBattery, batteryOption, inverterType: selectedInverterType, selectedPanelId,
+              latitude: selectedLocation?.lat, longitude: selectedLocation?.lng,
+            }} />
+          ) : null}
         </section>
       ) : null}
 
