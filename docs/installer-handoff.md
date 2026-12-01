@@ -22,6 +22,8 @@ The installer drawer and lead pipeline share the same reminder editor. **In one 
 
 **Installer dashboard > Installer worklist** opens on confirmed installer requests. Report-only, needs-review and test records have separate lists without sales shortcuts. Test status wins over any stored preference. Missing preference or an unrecognized stage is never treated as permission. Pipeline totals cover the latest 250 submissions, not the entire database. Closed requests remain counted but have no outreach shortcut. PDFs accessed counts records flagged when a PDF was served (inline or as a download), not visits to the report summary or proof a homeowner read it. CSV exports follow the active list and filters, omit notes, and leave email and phone blank outside the installer-request list.
 
+In the installer workspace, choose **Open requests with homeowner notes** to see open, opted-in requests that include an actual homeowner message, oldest submissions first. Ownership and timeline alone do not qualify. Open **View lead** to read the homeowner's original words alongside their preferred contact method. Opening a record does not mark a message read, log contact, or schedule outreach. The displayed order also applies to filtered CSV exports; the note text itself is not exported. On phones, the table shows name, stage, and actions; the drawer holds the remaining details.
+
 After release, record the production date and compare equal windows with test leads excluded:
 
 - Acquisition: where aggregate analytics is configured, count sessions that opened `installer_review_cta_opened`, broken down by `placement` (savings or financing). A click is interest, not consent.

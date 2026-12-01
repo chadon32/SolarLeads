@@ -22,7 +22,9 @@ import {
 } from "lucide-react";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { escapeDashboardCsvCell } from "@/lib/dashboard-data";
-import { installerSummary, installerWorklist, WORKLISTS, type InstallerStage, type InstallerWorklist } from "@/lib/installer-worklists";
+import { installerConversationQueue, installerSummary, installerWorklist, WORKLISTS, type InstallerStage, type InstallerWorklist } from "@/lib/installer-worklists";
+import type { InstallerBrief } from "@/lib/installer-brief";
+import { InstallerConversationBrief } from "./installer-conversation-brief";
 import { LEAD_STATUS_OPTIONS, normalizeLeadStatus } from "@/lib/lead-status";
 import type { LeadScoreLabel } from "@/lib/lead-scoring";
 import { installerContactAction, type readDashboardContact } from "@/lib/dashboard-contact";
@@ -75,6 +77,7 @@ export type InstallerLead = {
   notes: string;
   nextFollowUpAt?: string | null;
   contact: ReturnType<typeof readDashboardContact>;
+  installerBrief: InstallerBrief | null;
   panelCount: number;
   pdfDownloaded: boolean;
   pdfGenerated: boolean;
@@ -138,6 +141,8 @@ export function InstallerDashboard({
 }: InstallerDashboardProps) {
   const [leadItems, setLeadItems] = useState(leads);
   const [worklist, setWorklist] = useState<InstallerWorklist>("requested");
+  const [withNotes, setWithNotes] = useState(false);
+  const conversations = useMemo(() => installerConversationQueue(leadItems), [leadItems]);
   const stats = useMemo(() => installerSummary(leadItems), [leadItems]);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -168,7 +173,8 @@ export function InstallerDashboard({
   const filteredLeads = useMemo(() => {
     const query = deferredSearch.trim().toLowerCase();
 
-    return leadItems.filter((lead) => {
+    const candidates = withNotes && worklist === "requested" ? conversations : leadItems;
+    return candidates.filter((lead) => {
       if (installerWorklist(lead) !== worklist) return false;
       if (
         query &&
@@ -216,11 +222,14 @@ export function InstallerDashboard({
     solarScoreFilter,
     statusFilter,
     worklist,
+    withNotes,
+    conversations,
   ]);
 
   const selectedLead = leadItems.find((lead) => lead.id === selectedLeadId);
 
   function resetFilters() {
+    setWithNotes(false);
     setSearch("");
     setLeadScoreFilter("all");
     setCityFilter("all");
@@ -493,11 +502,18 @@ export function InstallerDashboard({
                 value: key, label: item.label + " (" + stats.counts[key as InstallerWorklist] + ")",
               }))} />
             <p className="text-sm leading-6 text-slate-300" role="status">
-              {WORKLISTS[worklist].description} Showing {filteredLeads.length} of {stats.counts[worklist]}.
+              {WORKLISTS[worklist].description} Showing {filteredLeads.length} of {withNotes ? conversations.length : stats.counts[worklist]}.
             </p>
           </div>
-          <div className="grid gap-2 xl:grid-cols-[minmax(16rem,1.4fr)_repeat(6,minmax(8rem,1fr))]">
-            <label className="flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-slate-950/55 px-3 text-sm text-slate-300">
+          {worklist === "requested" && <div className="mb-3 flex flex-wrap items-center gap-2">
+            <button type="button" aria-pressed={withNotes} aria-controls="installer-records" onClick={() => setWithNotes(value => !value)}
+              className="min-h-11 rounded-full border border-white/15 px-4 text-sm font-semibold text-slate-200 hover:border-cyan-200 focus-visible:outline-cyan-200 aria-pressed:border-cyan-200 aria-pressed:bg-cyan-100 aria-pressed:text-slate-950">
+              Open requests with homeowner notes ({conversations.length})
+            </button>
+            {withNotes && <p className="text-xs leading-5 text-slate-300">Oldest submissions first. A note does not mean a reply is overdue.</p>}
+          </div>}
+          <div className="grid grid-cols-2 gap-2 xl:grid-cols-[minmax(16rem,1.4fr)_repeat(6,minmax(8rem,1fr))]">
+            <label className="col-span-2 flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-slate-950/55 px-3 text-sm text-slate-300 xl:col-span-1">
               <Search className="h-4 w-4 text-cyan-200" aria-hidden="true" />
               <input
                 aria-label="Search records"
@@ -555,7 +571,7 @@ export function InstallerDashboard({
           </div>
 
           <div className="mt-3 overflow-x-auto rounded-[1.05rem] border border-white/8">
-            <table className="min-w-[98rem] w-full border-collapse text-left text-sm">
+            <table id="installer-records" aria-label="Installer records" className="w-full border-collapse text-left text-sm md:min-w-[98rem] max-md:[&_th:not([data-compact])]:hidden max-md:[&_td:not([data-compact])]:hidden">
               <thead className="bg-slate-950/72 text-[0.64rem] font-semibold uppercase tracking-[0.18em] text-slate-400">
                 <tr>
                   {[
@@ -574,7 +590,7 @@ export function InstallerDashboard({
                     "Date created",
                     "Actions",
                   ].map((header) => (
-                    <th key={header} className="px-3 py-3">
+                    <th key={header} scope="col" data-compact={["Name", "Status", "Actions"].includes(header) ? "" : undefined} className="px-2 py-3 md:px-3">
                       {header}
                     </th>
                   ))}
@@ -587,7 +603,7 @@ export function InstallerDashboard({
                     onClick={() => setSelectedLeadId(lead.id)}
                     className="cursor-pointer bg-white/[0.025] transition hover:bg-cyan-300/8"
                   >
-                    <td className="px-3 py-3 font-semibold text-white">{lead.name}</td>
+                    <td data-compact="" className="px-2 py-3 font-semibold text-white [overflow-wrap:anywhere] md:px-3">{lead.name}</td>
                     <td className="max-w-[18rem] truncate px-3 py-3 text-slate-300">
                       {formatDisplayAddress(lead.address)}
                     </td>
@@ -613,7 +629,7 @@ export function InstallerDashboard({
                     <td className="px-3 py-3 text-slate-300">
                       {formatDecimal(lead.systemSizeKw)} kW
                     </td>
-                    <td className="px-3 py-3">
+                    <td data-compact="" className="px-1 py-3 md:px-3">
                       <StatusBadge status={lead.status} />
                     </td>
                     <td className="px-3 py-3">
@@ -625,7 +641,7 @@ export function InstallerDashboard({
                     <td className="px-3 py-3 text-slate-400">
                       {formatDate(lead.createdAt)}
                     </td>
-                    <td className="px-3 py-3">
+                    <td data-compact="" className="px-1 py-3 md:px-3">
                       <div className="flex items-center gap-1.5">
                         <IconButton
                           label="View lead"
@@ -637,7 +653,7 @@ export function InstallerDashboard({
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                         </IconButton>
                         <a href={getReportViewerPath(lead.id)} onClick={event => event.stopPropagation()}
-                          className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white"
+                          className="grid size-11 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white"
                           title="Open report" aria-label="Open report">
                           <FileText className="h-4 w-4" aria-hidden="true" />
                         </a>
@@ -674,7 +690,8 @@ export function InstallerDashboard({
               <div className="grid min-h-52 place-items-center bg-slate-950/38 px-6 py-12 text-center">
                 <div>
                   <p className="text-lg font-semibold text-white">
-                    {stats.counts[worklist] ? "No records match these filters." : "No records in this worklist yet."}
+                    {withNotes && !conversations.length ? "No open installer requests have a homeowner note yet." :
+                      stats.counts[worklist] ? "No records match these filters." : "No records in this worklist yet."}
                   </p>
                   {stats.counts[worklist] > 0 && <button type="button" onClick={resetFilters}
                     className="mt-2 rounded-full border border-white/20 px-4 py-2 text-cyan-200">Clear filters</button>}
@@ -788,6 +805,8 @@ function LeadDrawer({
           <section className="grid gap-3 rounded-[1.15rem] border border-white/10 bg-white/[0.04] p-4">
             <p className="text-sm font-semibold text-cyan-200">{WORKLISTS[group].label}</p>
             <p className="text-sm leading-6 text-slate-300">{WORKLISTS[group].description}</p>
+            {group === "requested" && <InstallerConversationBrief brief={lead.installerBrief} />}
+            <p className="text-xs text-slate-300">Submitted {formatDate(lead.createdAt)}</p>
             {group === "requested" && <p className="text-sm text-slate-300">Preferred contact: {lead.contact.preferredMethod ?? "Not recorded"}{lead.contact.callbackTime ? " / " + lead.contact.callbackTime : ""}</p>}
             {contactAction && <a href={contactAction.href} className="w-fit rounded-full bg-cyan-100 px-4 py-3 text-sm font-semibold text-slate-950">{contactAction.label}</a>}
             <InfoLine icon={<Phone className="h-4 w-4" />} label="Phone" value={lead.phone} />
@@ -1053,7 +1072,7 @@ function IconButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 transition hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+      className="grid size-11 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 transition hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
       title={label}
     >
       {children}
@@ -1073,7 +1092,7 @@ function CompactStatusButton({
     <button
       type="button"
       onClick={onClick}
-      className="rounded-full border border-white/10 bg-white/[0.045] px-2.5 py-1.5 text-[0.62rem] font-semibold text-slate-300 transition hover:bg-cyan-300/12 hover:text-cyan-100"
+      className="hidden rounded-full border border-white/10 bg-white/[0.045] px-2.5 py-1.5 text-[0.62rem] font-semibold text-slate-300 transition hover:bg-cyan-300/12 hover:text-cyan-100 md:inline-flex"
     >
       {label}
     </button>
@@ -1231,7 +1250,7 @@ function matchesDateRange(value: string, range: string) {
   if (range === "all") return true;
 
   const created = new Date(value).getTime();
-  if (!Number.isFinite(created)) return true;
+  if (!Number.isFinite(created)) return false;
 
   const now = Date.now();
   if (range === "today") {
@@ -1253,6 +1272,7 @@ function getStatusLabel(status: InstallerLeadStatus) {
 }
 
 function formatDate(value: string) {
+  if (!Number.isFinite(Date.parse(value))) return "Date not recorded";
   return new Intl.DateTimeFormat("en-US", {
     day: "numeric",
     month: "short",

@@ -29,7 +29,15 @@ let leads = Array.from({ length: 64 }, (_, index) => {
     next_follow_up_at: index === 18 ? new Date(now - 7200000).toISOString() : null,
     solar_timeline: index === 3 ? "1-3 months" : null,
     owns_home: index === 3 ? "Own" : null,
-    quote_notes: index === 3 ? "Can my detached garage support panels?" : index === 1 ? "Private report-only QA note" : null,
+    quote_notes: ({
+      1: "Private report-only QA note",
+      2: "Private unknown-preference QA note",
+      3: "Can my detached garage support panels?",
+      5: "Private test-record QA note",
+      6: "Do the savings include the west roof?",
+      12: "Home ownership: Own\nSolar timeline: ASAP",
+      18: "Home ownership: Own\nSolar timeline: 3-6 months\nHomeowner notes: Can I move the panels off the patio?",
+    } as Record<number, string>)[index] ?? null,
     quote_requested: index === 6 || index % 3 === 2,
     address: `${index + 1} QA Test Way, Mesa, AZ 85201`,
     status: index === 6 ? "Quote Requested" : stages[index % stages.length],
@@ -128,8 +136,12 @@ const fixtureServer = createServer(async (request, response) => {
         const { report_snapshot, ...record } = lead;
         return { ...record, snapshot_metrics: report_snapshot.metrics, snapshot_panel_count: null, snapshot_readiness: null };
       }
-      if (!url.searchParams.get("select")?.includes("snapshot_version:"))
+      if (!url.searchParams.get("select")?.includes("snapshot_version:")) {
+        const columns = url.searchParams.get("select")?.split(",").map(col => col.trim());
+        if (columns?.every(col => /^[a-z_]+$/.test(col)))
+          return Object.fromEntries(Object.entries(lead).filter(([key]) => columns.includes(key)));
         return lead;
+      }
       const { report_snapshot: snapshot, installer_contact_consent, preferred_contact_method, best_time_to_contact, solar_timeline, owns_home, quote_notes, next_follow_up_at, ...record } = lead;
       const columns = url.searchParams.get("select")?.split(",").map(col => col.trim()) ?? [];
       return {
