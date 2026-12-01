@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PrintWorksheetButton } from "@/components/print-worksheet-button";
+import { PanelScheduleTool } from "@/components/panel-schedule-tool";
 import { APP_CANONICAL_URL, APP_NAME } from "@/lib/brand";
 import { publicPageMetadata } from "@/lib/seo";
 
@@ -17,6 +18,7 @@ const topics = [
   ["assumptions", "Read the assumptions"],
   ["utilities", "Check your utility"],
   ["report", "Use your report"],
+  ["panel-check", "Check a quote's panel math"],
   ["worksheet", "Print the worksheet"],
 ] as const;
 
@@ -115,6 +117,11 @@ export default function SolarGuidePage() {
             <li>What remains on the utility bill after solar?</li>
           </ul>
           <p>Read the <Link href="/terms" className="text-sky-100 underline underline-offset-4">estimate limitations</Link> and <Link href="/privacy" className="text-sky-100 underline underline-offset-4">privacy notice</Link> before sharing your information.</p>
+          <div id="panel-check" className="scroll-mt-4">
+            <h3 className="font-semibold text-ink">Does the equipment list add up to the quoted system size?</h3>
+            <p>No address or report is needed. Use the panel count and watts per panel from your written quote, not inverter capacity or battery storage.</p>
+            <PanelScheduleTool />
+          </div>
         </GuideSection>
         <section id="worksheet" className="print-sheet scroll-mt-8 rounded-card border border-sky-200/20 bg-slate-950/80 p-6 sm:p-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
