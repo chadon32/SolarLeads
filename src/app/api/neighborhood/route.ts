@@ -4,9 +4,15 @@ import {
   rateLimitResponse,
 } from "@/lib/abuse-protection";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { LEAD_STATUS_OPTIONS } from "@/lib/lead-status";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const dynamic = "force-dynamic";
+
+// The public counter measures saved requests, not unique people or completed installs.
+const publicStatuses = LEAD_STATUS_OPTIONS
+  .filter(({ id }) => id !== "test-lead")
+  .flatMap(({ id, label }) => [id, label]);
 
 export async function GET(request: NextRequest) {
   const maintenance = maintenanceModeResponse();
@@ -36,13 +42,15 @@ async function getTotalEstimateCount() {
     const supabase = getSupabaseAdminClient();
     const { count, error } = await supabase
       .from("leads")
-      .select("id", { count: "exact", head: true });
+      .select("id", { count: "exact", head: true })
+      .not("report_snapshot", "is", null)
+      .in("status", publicStatuses);
 
-    if (error) {
+    if (error || count === null || count < 10) {
       return null;
     }
 
-    return count ?? 0;
+    return Math.floor(count / 10) * 10;
   } catch {
     return null;
   }

@@ -36,7 +36,7 @@ test("the sample roof is interactive without changing the visitor's bill or look
   const calls: string[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith("/api/") && path !== "/api/neighborhood") calls.push(path);
+    if (path.startsWith("/api/")) calls.push(path);
   });
   const home = new HomeEstimatePage(page);
   await home.open();
@@ -71,6 +71,26 @@ test("the sample roof is interactive without changing the visitor's bill or look
   await cta.click();
   await expect(home.monthlyBillInput()).toBeFocused();
   await expect(home.monthlyBillInput()).toHaveValue("-1");
+});
+
+test("the public count loads only when visible and labels requests, not homeowners", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  let lookups = 0;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/neighborhood") lookups++;
+  });
+  const home = new HomeEstimatePage(page);
+  await home.open();
+  await home.monthlyBillInput().fill("189");
+  expect(lookups).toBe(0);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(page.getByText("410+ solar reports requested through Solartelligence.")).toBeVisible();
+  await expect(home.monthlyBillInput()).toHaveValue("189");
+  await page.goto("/estimate?app=ios");
+  await expect(home.addressInput()).toBeEnabled();
+  await expect(page.getByTestId("illustrative-sample-report")).toHaveCount(0);
+  await home.openReadyEstimate();
+  expect(lookups).toBe(1);
 });
 
 test("dashboard access token has a programmatic label", async ({ page }) => {

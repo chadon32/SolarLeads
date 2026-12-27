@@ -226,9 +226,6 @@ export function HomeClient({
   const [selectedInverterType, setSelectedInverterType] =
     useState<InverterType>(initialInverterType ?? "string");
   const [reportTab, setReportTab] = useState<DetailTab>("overview");
-  const [totalEstimateCount, setTotalEstimateCount] = useState<number | null>(
-    null
-  );
   const selectedLocation = useMemo(
     () =>
       Number.isFinite(initialLatitude) && Number.isFinite(initialLongitude) && initialAddress
@@ -290,16 +287,6 @@ export function HomeClient({
     } catch {
       // Referral and attribution are optional and must not affect the estimate workflow.
     }
-
-    void fetch("/api/neighborhood", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((payload: { totalEstimateCount?: number }) => {
-        if (typeof payload.totalEstimateCount === "number") {
-          setTotalEstimateCount(payload.totalEstimateCount);
-        }
-      })
-      .catch(() => undefined);
-
   }, [initialAddress]);
 
   useEffect(() => {
@@ -821,16 +808,7 @@ export function HomeClient({
                 selectedAddress={selectedAddress}
                 onSelect={handleAddressSelect}
               />
-              {totalEstimateCount && totalEstimateCount >= 10 ? (
-                <div className="mt-3 hidden rounded-card border border-emerald-300/12 bg-emerald-300/[0.055] px-4 py-3 text-sm text-emerald-50 sm:block">
-                  Join{" "}
-                  <span className="font-semibold">
-                    {formatNumber(Math.floor(totalEstimateCount / 10) * 10)}+
-                  </span>{" "}
-                  Arizona homeowners who have requested a solar report through
-                  Solartelligence.
-                </div>
-              ) : null}
+              {!heroCompact && !nativeApp ? <ReportActivity /> : null}
               {selectedAddress ? (
                 <>
                   <div className="liquid-glass mt-4 rounded-card px-4 py-3 text-sm text-ink-muted">
@@ -1338,8 +1316,34 @@ function formatMoney(value: number) {
   }).format(value);
 }
 
-function formatNumber(value: number) {
-  return new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 0,
-  }).format(value);
+function ReportActivity() {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    const visible = window.matchMedia("(min-width: 40rem)");
+    const controller = new AbortController();
+    function loadActivity() {
+      void fetch("/api/neighborhood", { cache: "no-store", signal: controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(payload => {
+          const total = payload?.totalEstimateCount;
+          if (!controller.signal.aborted && Number.isSafeInteger(total) && total >= 10) {
+            setCount(Math.floor(total / 10) * 10);
+          }
+        })
+        .catch(() => undefined);
+    }
+    if (visible.matches) loadActivity();
+    else visible.addEventListener("change", loadActivity, { once: true });
+    return () => {
+      controller.abort();
+      visible.removeEventListener("change", loadActivity);
+    };
+  }, []);
+
+  return count === null ? null : (
+    <div className="mt-3 hidden rounded-card border border-emerald-300/12 bg-emerald-300/[0.055] px-4 py-3 text-sm text-emerald-50 sm:block">
+      <span className="font-semibold">{count.toLocaleString("en-US")}+</span>{" "}
+      solar reports requested through Solartelligence.
+    </div>
+  );
 }
