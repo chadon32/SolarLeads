@@ -608,7 +608,7 @@ export function HomeClient({
     ? "#report-dashboard"
     : selectedAddress && showAnalysis
       ? "#solar-workspace"
-      : "#address-estimate";
+      : monthlyBillError ? "#monthly-bill-input" : "#address-search-input";
   return (
     <main
       className={`relative isolate min-h-screen overflow-x-hidden bg-night text-ink ${

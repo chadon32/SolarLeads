@@ -1,142 +1,129 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { ILLUSTRATIVE_SOLAR_SAMPLE } from "@/lib/illustrative-solar-sample";
+import { useEffect, useRef, useState } from "react";
+import { Minus, Plus } from "lucide-react";
+import { SAMPLE_ROOF, sampleRoofEstimate } from "@/lib/illustrative-solar-sample";
+import { AC_OUTPUT_FACTOR } from "@/lib/solar-production";
+import { STANDARD_BILL_ASSUMPTIONS } from "@/lib/solar-savings";
+import { STANDARD_PANEL_WATTS } from "@/lib/solar-assumptions";
 import { trackEvent } from "@/lib/analytics";
+import { SampleRoofDrawing } from "./sample-roof-drawing";
 
-const SAMPLE_EVENT_PARAMS = {
-  placement: "home_sample",
-  content_version: "illustrative_v1",
-} as const;
+const eventContext = { placement: "home_sample", content_version: "interactive_v2" };
+const money = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", maximumFractionDigits: 0,
+});
+const stepButton = "grid size-11 shrink-0 place-items-center rounded-full border border-ridge bg-night text-ink hover:border-sun disabled:cursor-default disabled:opacity-40";
 
 export function SampleSolarReport() {
   const sampleRef = useRef<HTMLElement | null>(null);
+  const tried = useRef(false);
+  const [count, setCount] = useState<number>(SAMPLE_ROOF.start);
+  const [bill, setBill] = useState<number>(SAMPLE_ROOF.bills[1]);
+  const estimate = sampleRoofEstimate(count, bill);
+  const plan = STANDARD_BILL_ASSUMPTIONS;
 
   useEffect(() => {
     const element = sampleRef.current;
-    if (!element || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-
-    let reported = false;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!reported && entry?.isIntersecting) {
-          reported = true;
-          trackEvent("sample_report_viewed", SAMPLE_EVENT_PARAMS);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.35 }
-    );
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        trackEvent("sample_report_viewed", eventContext);
+        observer.disconnect();
+      }
+    }, { threshold: 0.35 });
     observer.observe(element);
-
     return () => observer.disconnect();
   }, []);
+
+  function markTried() {
+    if (tried.current) return;
+    tried.current = true;
+    trackEvent("sample_roof_tried", eventContext);
+  }
+
+  function changeCount(value: number) {
+    markTried();
+    setCount(Math.max(SAMPLE_ROOF.min, Math.min(SAMPLE_ROOF.max, value)));
+  }
 
   return (
     <section
       ref={sampleRef}
       aria-labelledby="illustrative-sample-title"
-      className="mx-auto mt-6 w-full max-w-6xl rounded-card border border-sky-200/18 bg-slate-950/80 p-4 text-left backdrop-blur-xl sm:mt-8 sm:p-5"
+      className="mt-6 overflow-hidden rounded-card border border-ridge bg-dusk text-left sm:mt-8"
       data-testid="illustrative-sample-report"
     >
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[0.9fr_1.1fr] lg:items-stretch">
-        <div className="relative overflow-hidden rounded-card border border-white/10 bg-[#07131c] p-3">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_20%,rgba(124,203,230,0.22),transparent_38%),linear-gradient(135deg,rgba(15,23,42,0.3),rgba(2,6,23,0.86))]" />
-          <div className="relative flex min-h-52 flex-col justify-between sm:min-h-60">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-sky-100/80">
-                  Roof preview
-                </p>
-                <p className="mt-1 text-sm font-semibold text-ink">Example only</p>
-              </div>
-              <span className="rounded-full border border-amber-200/25 bg-amber-200/10 px-2 py-1 text-xs font-semibold text-amber-100">
-                Illustrative
-              </span>
-            </div>
-
-            <svg
-              viewBox="0 0 520 300"
-              role="img"
-              aria-label="Illustrative roof plane with a sample solar panel layout"
-              className="h-auto w-full"
-            >
-              <defs>
-                <linearGradient id="sample-roof-fill" x1="0" x2="1" y1="0" y2="1">
-                  <stop offset="0" stopColor="#35536a" />
-                  <stop offset="1" stopColor="#152b3b" />
-                </linearGradient>
-                <pattern id="sample-panel-grid" width="42" height="30" patternUnits="userSpaceOnUse">
-                  <rect width="38" height="26" rx="3" fill="#0a2742" stroke="#79c9df" strokeOpacity="0.7" />
-                  <path d="M19 0v26M0 13h38" stroke="#65b8d0" strokeOpacity="0.2" />
-                </pattern>
-              </defs>
-              <polygon
-                points="80,70 355,40 460,130 414,247 136,262 54,178"
-                fill="url(#sample-roof-fill)"
-                stroke="#8bd7ea"
-                strokeOpacity="0.65"
-                strokeWidth="3"
-              />
-              <polygon
-                points="130,92 346,68 411,130 382,211 159,224 102,166"
-                fill="url(#sample-panel-grid)"
-                stroke="#9ee8f4"
-                strokeOpacity="0.35"
-                strokeWidth="2"
-              />
-              <path d="M54 178 136 262 414 247" fill="none" stroke="#0b1721" strokeWidth="10" strokeOpacity="0.75" />
-              <circle cx="424" cy="73" r="18" fill="#fde68a" fillOpacity="0.86" />
-              <path d="M424 40v-13M424 106v13M391 73h-13M457 73h13" stroke="#fde68a" strokeOpacity="0.55" strokeWidth="3" strokeLinecap="round" />
-            </svg>
-
-            <p className="mt-2 max-w-sm text-xs leading-5 text-ink-dim">
-              A representative roof layout helps explain the report before you enter a property.
-            </p>
+      <div className="grid md:grid-cols-[1.08fr_1fr]">
+        <div className="flex flex-col bg-[radial-gradient(ellipse_at_top_left,#1c3f56,#0b192a_65%)] p-4 sm:p-6">
+          <p className="text-sm font-semibold text-sun-bright">
+            Interactive example
+          </p>
+          <h2 id="illustrative-sample-title" className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">
+            Try a sample roof
+          </h2>
+          <p className="mt-1 text-sm leading-5 text-ink-muted">Change the layout. No address needed.</p>
+          <div className="mx-auto my-auto w-full max-w-[24rem]">
+            <SampleRoofDrawing count={count} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 text-base font-semibold tabular-nums">
+            <span>{count} panels</span>
+            <span className="text-sky-200">{estimate.systemKw.toFixed(1)} kW</span>
+          </div>
+          <div className="mt-1.5 flex items-center gap-3">
+            <button type="button" aria-label="Remove one sample panel" className={stepButton}
+              disabled={count <= SAMPLE_ROOF.min} onClick={() => changeCount(count - 1)}>
+              <Minus aria-hidden size={18} />
+            </button>
+            <input id="sample-panels" aria-label="Sample panel count" type="range" min={SAMPLE_ROOF.min} max={SAMPLE_ROOF.max}
+              step={1} value={count} aria-valuetext={`${count} panels, ${estimate.systemKw.toFixed(1)} kilowatts`}
+              onChange={event => changeCount(event.currentTarget.valueAsNumber)}
+              className="h-11 w-full min-w-0 cursor-pointer accent-sun" />
+            <button type="button" aria-label="Add one sample panel" className={stepButton}
+              disabled={count >= SAMPLE_ROOF.max} onClick={() => changeCount(count + 1)}>
+              <Plus aria-hidden size={18} />
+            </button>
           </div>
         </div>
-
-        <div className="flex flex-col justify-between">
-          <div>
-            <p className="text-xs font-semibold text-sky-100/80">
-              {ILLUSTRATIVE_SOLAR_SAMPLE.label}
+        <div className="flex flex-col justify-center gap-3 p-4 sm:gap-4 sm:p-6">
+          <label className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm font-semibold text-ink">
+            Sample monthly bill
+            <select value={bill} onChange={event => { markTried(); setBill(Number(event.target.value)); }}
+              className="field-input min-h-11 w-auto min-w-24 font-semibold">
+              {SAMPLE_ROOF.bills.map(amount => <option key={amount} value={amount}>{money.format(amount)}</option>)}
+            </select>
+          </label>
+          <div role="status" aria-atomic="true">
+            <p className="text-sm text-ink-muted">Electric bill after solar</p>
+            <p className="mt-1 text-4xl font-semibold tabular-nums text-ink">
+              {money.format(estimate.afterBill)}<span className="text-base font-medium text-ink-muted"> / month</span>
             </p>
-            <h2 id="illustrative-sample-title" className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-              {ILLUSTRATIVE_SOLAR_SAMPLE.title}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-amber-100/90">
-              {ILLUSTRATIVE_SOLAR_SAMPLE.disclaimer}
+            <p className="mt-1 text-sm font-semibold text-sky-200">
+              {money.format(estimate.annualSavings)} less per year before system costs
             </p>
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <SampleMetric label="System range" value={ILLUSTRATIVE_SOLAR_SAMPLE.systemRange} />
-              <SampleMetric label="Production" value={ILLUSTRATIVE_SOLAR_SAMPLE.productionRange} />
-              <SampleMetric label="Modeled savings" value={ILLUSTRATIVE_SOLAR_SAMPLE.savingsRange} />
-            </div>
+            <p className="mt-2 text-sm leading-5 text-ink-muted">
+              {estimate.capped
+                ? `The bill has reached the ${money.format(plan.fixed)} fixed charge. More panels won’t reduce it further in this example.`
+                : `The panels generate an estimated ${estimate.annualKwh.toLocaleString("en-US")} kWh per year. A ${money.format(plan.fixed)} monthly charge stays on the bill.`}
+            </p>
           </div>
-          <div className="mt-5 grid gap-2 sm:grid-cols-3">
-            {ILLUSTRATIVE_SOLAR_SAMPLE.factors.map((factor) => (
-              <div key={factor.title} className="rounded-card border border-white/10 bg-white/[0.035] p-3">
-                <h3 className="text-sm font-semibold text-ink">{factor.title}</h3>
-                <p className="mt-1 text-xs leading-5 text-ink-dim">{factor.copy}</p>
-              </div>
-            ))}
-          </div>
-          <p className="mt-5 text-sm leading-6 text-ink-dim">
-            Your result will be preliminary and uses your roof, bill, and utility inputs.
+          <details className="border-t border-ridge text-sm leading-6 text-ink-muted">
+            <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-ink">How this example works</summary>
+            <p>
+              Each {STANDARD_PANEL_WATTS} W panel is assigned {SAMPLE_ROOF.dcKwhPerPanel} kWh a year before losses.
+              We count {Math.round(AC_OUTPUT_FACTOR * 100)}% as usable electricity, or {estimate.annualKwh.toLocaleString("en-US")} kWh for this layout.
+            </p>
+            <p className="mt-2">
+              Up to {Math.round(plan.directShare * 100)}% is used at home at {(plan.retail * 100).toLocaleString("en-US")} cents/kWh.
+              The rest earns {(plan.exportRate * 100).toLocaleString("en-US")} cents/kWh in export credits, limited to the bill above fixed charges.
+              Monthly amounts are rounded.
+            </p>
+          </details>
+          <p className="text-xs leading-5 text-ink-muted">
+            Fictional home, not a quote. Your roof, shade and utility plan will change the result. This demo won&rsquo;t change your estimate.
           </p>
         </div>
       </div>
     </section>
-  );
-}
-
-function SampleMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-card border border-white/10 bg-black/25 px-3 py-3">
-      <p className="text-xs font-semibold text-ink-dim">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-ink">{value}</p>
-    </div>
   );
 }

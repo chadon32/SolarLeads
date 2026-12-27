@@ -152,6 +152,11 @@ export async function installSafeApiMocks(page: Page, options: MockOptions = {})
     });
   });
 
+  await installSafeApiRoutes(page, options);
+}
+
+// The release check exercises the 3D flow without injecting a JavaScript map implementation.
+export async function installSafeApiRoutes(page: Page, options: MockOptions = {}) {
   await page.route("**/api/neighborhood", (route) =>
     json(route, { totalEstimateCount: 412 })
   );

@@ -4,6 +4,12 @@ Local release candidate, 2026-12-27. Tested with synthetic data only. This is no
 
 ## What to check as a homeowner
 
+On the public homepage try the sample roof first. It is fictional: 8 to 24 panels,
+700 kWh DC per panel per year and three sample bills. The savings model and rounding
+are shared with the main estimate. No personal inputs, address lookup or real
+lead are part of the demo. Changing the example does not change the actual bill.
+The demo is intentionally absent from the native estimate and report.
+
 1. Open an Arizona address with an average monthly bill. Change the bill in Savings. Compare the active bill, panel count and production on the roof, in Savings and at the report form. A bill at or below the fixed-charge assumption can legitimately show zero savings.
 2. On the roof, try **Compare panel counts**. It checks annual bill savings against up-front cost and 20-year net, not simply the largest system. A typical roof checks every practical count from 8 through the size limit; large ranges sample up to 65 counts including the endpoints. It never changes the layout until requested. Check a smaller size and undo.
 3. In **Roof & shade**, compare how many panels face each direction with their share of year-one output. Flat faces are not north-facing. A missing or unsupported geometry, yield or angle means no direction chart: do not fill in trees, heat maps or panel positions. The PDF uses the same breakdown only for compatible, complete saved layouts.
