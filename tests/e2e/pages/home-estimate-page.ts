@@ -1,5 +1,5 @@
 import { expect, type Page } from "playwright/test";
-import { TEST_ADDRESS } from "../../fixtures/test-data";
+import { TEST_ADDRESS, TEST_EMAIL } from "../../fixtures/test-data";
 
 export class HomeEstimatePage {
   constructor(readonly page: Page) {}
@@ -25,7 +25,6 @@ export class HomeEstimatePage {
         name: /solar potential/i,
       })
     ).toBeVisible();
-    await this.page.waitForTimeout(500);
   }
 
   async selectTestAddress() {
@@ -42,7 +41,6 @@ export class HomeEstimatePage {
 
   async openReadyEstimate() {
     await this.page.goto(`/estimate?address=${encodeURIComponent(TEST_ADDRESS)}`);
-    await this.page.waitForTimeout(500);
     await expect(this.page.locator("#report-dashboard")).toBeVisible({
       timeout: 20_000,
     });
@@ -51,5 +49,15 @@ export class HomeEstimatePage {
   async openReportForm() {
     await this.page.getByRole("tab", { name: "Send Report" }).click();
     await expect(this.page.getByLabel("Name")).toBeVisible();
+  }
+
+  async fillRequiredReportFields({ preserveBill = false } = {}) {
+    if (!preserveBill) {
+      await this.page.getByLabel("Average monthly electric bill").selectOption("$200–$299");
+    }
+    await expect(this.page.getByLabel("Owns home or rents")).toHaveCount(0);
+    await expect(this.page.getByLabel("Solar timeline")).toHaveCount(0);
+    await this.page.getByLabel("Name").fill("Synthetic Homeowner");
+    await this.page.getByLabel("Email").fill(TEST_EMAIL);
   }
 }

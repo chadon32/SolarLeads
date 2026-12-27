@@ -20,11 +20,11 @@ test("buildSolarMetrics values production with net billing and never zeroes the 
 
   assert.equal(metrics.panelCount, 10);
   assert.equal(metrics.systemKw, 4);
-  assert.equal(metrics.annualKwh, 8000);
-  assert.equal(metrics.annualSavings, estimateAnnualSolarSavings({ annualKwh: 8000, monthlyBill: 100 }));
+  assert.equal(metrics.annualKwh, 6800);
+  assert.equal(metrics.annualSavings, estimateAnnualSolarSavings({ annualKwh: 6800, monthlyBill: 100 }));
   assert.ok(metrics.annualSavings < 100 * 12, "a $100 bill is not fully erased");
   assert.equal(metrics.monthlySavings, Math.round(metrics.annualSavings / 12));
-  // 8,000 kWh is more than this home uses, so the energy offset is still full.
+  // 6,800 usable kWh still exceeds this home's estimated annual usage.
   assert.equal(metrics.coveragePct, 100);
 });
 
@@ -65,12 +65,13 @@ test("recommended panel count targets usage within the preliminary ceiling", () 
 
   assert.equal(getProviderPanelCandidateCount(analysis), 94);
   assert.equal(getMaxPanelCount(analysis), 94);
-  // AZ average usage reaches the 20-panel provider configuration.
-  assert.equal(getRecommendedPanelCount(analysis), 20);
-  assert.equal(getRecommendedPanelCount(analysis, { monthlyBill: 250 }), 49);
+  // 700 DC kWh per panel is 595 usable kWh. No jump from 20 to 49.
+  assert.equal(getRecommendedPanelCount(analysis), 24);
+  assert.equal(getRecommendedPanelCount(analysis, { monthlyBill: 250 }), 31);
+  assert.equal(getRecommendedPanelCount(analysis, { monthlyBill: 250, moduleWatts: 440 }), 28);
 
   const metrics = buildSolarMetrics(analysis, { monthlyBill: null });
-  assert.equal(metrics.panelCount, 20);
+  assert.equal(metrics.panelCount, 24);
   assert.equal(metrics.maxPanelCount, 94);
 });
 

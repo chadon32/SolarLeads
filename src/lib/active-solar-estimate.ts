@@ -9,7 +9,7 @@ import {
   getRecommendedPanelCount,
   type SharedSolarMetrics,
 } from "@/lib/solar-metrics";
-import { getPanelFit, type PanelFit, type SolarPanel } from "@/lib/solarPanels";
+import { getPanelCapacity, getPanelFit, type PanelFit, type SolarPanel } from "@/lib/solarPanels";
 
 /**
  * The homeowner-facing estimate currently being adjusted in the UI.
@@ -52,22 +52,9 @@ export function buildActiveSolarEstimate({
   selectedPanel: SolarPanel;
   selectedPanelCount?: number | null;
 }): ActiveSolarEstimate {
-  const roofMetrics = buildSolarMetrics(analysis);
-  const roofModelMaxPanelCount = Math.max(0, roofMetrics.maxPanelCount);
-  const moduleCapacity = getPanelFit(selectedPanel, {
-    roofData: analysis,
-    monthlyBill,
-    inverterCostAdderPerWatt: finiteNumber(inverterCostAdderPerWatt),
-  }).maxPanelsFit;
-  const maxPanelCount = Math.max(
-    0,
-    Math.min(
-      roofModelMaxPanelCount,
-      moduleCapacity > 0 ? moduleCapacity : roofModelMaxPanelCount
-    )
-  );
+  const maxPanelCount = getPanelCapacity(selectedPanel, { roofData: analysis });
   const recommendedPanelCount = clamp(
-    getRecommendedPanelCount(analysis, { monthlyBill }),
+    getRecommendedPanelCount(analysis, { monthlyBill, moduleWatts: selectedPanel.watts }),
     maxPanelCount > 0 ? 1 : 0,
     maxPanelCount
   );
@@ -76,21 +63,22 @@ export function buildActiveSolarEstimate({
     maxPanelCount > 0
       ? clamp(requestedPanelCount ?? recommendedPanelCount, 1, maxPanelCount)
       : 0;
-  const baseMetrics = buildSolarMetrics(analysis, {
-    monthlyBill,
-    selectedPanelCount: panelCount,
-  });
   const selectedPanelFit = getPanelFit(selectedPanel, {
     roofData: analysis,
     monthlyBill,
     selectedPanelCount: panelCount,
     inverterCostAdderPerWatt: finiteNumber(inverterCostAdderPerWatt),
   });
+  const baseMetrics = buildSolarMetrics(analysis, {
+    monthlyBill,
+    selectedPanelCount: panelCount,
+    selectedFit: selectedPanelFit,
+  });
   const annualKwh = selectedPanelFit.annualKwh;
   const annualSavings = selectedPanelFit.annualSavings;
   const monthlySavings = Math.round(annualSavings / 12);
   const installedCost = Math.round(
-    selectedPanelFit.systemCost + Math.max(0, finiteNumber(batteryCost))
+    selectedPanelFit.systemCost + (panelCount ? Math.max(0, finiteNumber(batteryCost)) : 0)
   );
   const taxCredit = calculateFederalResidentialSolarCredit(installedCost);
   const netCostAfterCredit = Math.max(installedCost - taxCredit, 0);

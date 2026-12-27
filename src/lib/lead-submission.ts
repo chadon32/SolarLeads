@@ -65,7 +65,7 @@ export function deriveLeadSubmissionNumbers(
   const annualSavings =
     nonNegativeNumber(metrics?.annualSavings) ?? nonNegativeNumber(input.annualSavings);
   const annualEnergyKwh =
-    positiveNumber(metrics?.annualKwh) ??
+    nonNegativeNumber(metrics?.annualKwh) ??
     positiveNumber(input.annualEnergyKwh) ??
     (annualSavings ? Math.round(annualSavings / ARIZONA_AVG_RATE_PER_KWH) : null);
   const monthlySavings =

@@ -5,6 +5,34 @@ import {
   type SolarBuildingInsights,
 } from "../src/lib/google-solar";
 
+test("a sparse provider preset never supplies the yield for a different panel count", () => {
+  const lat = 33.415, lng = -111.831;
+  const box = {
+    ne: { latitude: lat + 0.0001, longitude: lng + 0.0001 },
+    sw: { latitude: lat - 0.0001, longitude: lng - 0.0001 },
+  };
+  const analysis = buildSolarRoofAnalysis({
+    address: "1234 Test Solar Way, Mesa, AZ 85201", lat, lng,
+    insights: {
+      boundingBox: box, imageryQuality: "HIGH",
+      solarPotential: {
+        maxArrayAreaMeters2: 90, maxSunshineHoursPerYear: 2050,
+        maxArrayPanelsCount: 30, panelCapacityWatts: 400,
+        wholeRoofStats: { areaMeters2: 180 },
+        roofSegmentStats: [{ azimuthDegrees: 180, pitchDegrees: 18, boundingBox: box, stats: { areaMeters2: 180 } }],
+        solarPanels: Array.from({ length: 30 }, (_, i) => ({
+          center: { latitude: lat + ((i % 5) - 2) * 0.00002, longitude: lng + (Math.floor(i / 5) - 2) * 0.000015 },
+          orientation: "PORTRAIT" as const, segmentIndex: 0, yearlyEnergyDcKwh: 760,
+        })),
+        solarPanelConfigs: [{ panelsCount: 16, yearlyEnergyDcKwh: 12_160 }, { panelsCount: 30, yearlyEnergyDcKwh: 22_800 }],
+      },
+    },
+  });
+  assert.equal(analysis.panelCount, 22);
+  assert.equal(analysis.annualKwh, 16_720);
+  assert.equal(analysis.annualSavingsUSD, 1355); // 14,212 usable kWh at the weighted value.
+});
+
 test("Solar API analysis rejects malformed panel centers and caps configurations", () => {
   const lat = 33.415;
   const lng = -111.831;
@@ -114,6 +142,8 @@ test("Solar API analyses never invent obstruction outlines, even on shaded roofs
   const analysis = buildSolarRoofAnalysis({ address: "6420 E Nance St, Mesa, AZ 85215", insights, lat, lng });
 
   assert.equal(analysis.shadingRisk, "high");
+  assert.equal(analysis.roofSegments.find(segment => segment.segmentIndex === 0)?.medianSunHours, 1_100);
+  assert.equal(analysis.sunlightHoursEstimated, undefined);
   assert.deepEqual(analysis.obstructionOutlines, []);
 });
 

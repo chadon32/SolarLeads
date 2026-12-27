@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
+import { SavedLoanOffer } from "@/components/saved-loan-offer";
 import { formatDisplayAddress } from "@/lib/address-format";
 import { APP_NAME } from "@/lib/brand";
 import {
@@ -12,7 +13,7 @@ import {
   verifyReportSignature,
 } from "@/lib/report-access";
 import { ReportProposalReview } from "@/components/report-proposal-review";
-import { buildSavedReportSummary, formatSavedReportValue, type SavedSummarySnapshot } from "@/lib/report-summary";
+import { buildSavedReportSummary, formatSavedReportValue, savedEstimateDetails, type SavedSummarySnapshot } from "@/lib/report-summary";
 import { getSolarReadinessLabel } from "@/lib/solar-advisor";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -40,6 +41,8 @@ type ReportLead = {
   system_size_kw?: number | null;
   snapshot_metrics?: SavedSummarySnapshot["metrics"];
   snapshot_panel_count?: string | null;
+  snapshot_bill?: number | null;
+  snapshot_basis?: unknown;
   snapshot_readiness?: string | null;
 };
 
@@ -73,7 +76,16 @@ export default async function ReportViewerPage({
     );
   }
 
-  const lead = await getLead(leadId);
+  let lead: ReportLead | null;
+  try {
+    lead = await getLead(leadId);
+  } catch {
+    return (
+      <ReportShell>
+        <ReportUnavailable title="Your report is temporarily unavailable" body="Please try this report link again in a few minutes." />
+      </ReportShell>
+    );
+  }
   const publicExpiry = toFiniteOptionalNumber(query?.exp);
   const rawPdfPath = access.dashboardAccess
     ? buildDashboardPdfPath(leadId)
@@ -109,8 +121,15 @@ export default async function ReportViewerPage({
     );
   }
 
+  const snapshot = {
+    panelCount: lead.snapshot_panel_count,
+    metrics: lead.snapshot_metrics,
+    monthlyBill: lead.snapshot_bill,
+    estimateBasis: lead.snapshot_basis,
+  };
+  const details = savedEstimateDetails(snapshot);
   const { annualKwh, annualSavings, systemSizeKw, panelCount, roiYears, energyOffset } =
-    buildSavedReportSummary(lead, { panelCount: lead.snapshot_panel_count, metrics: lead.snapshot_metrics });
+    buildSavedReportSummary(lead, snapshot);
   const solarReadinessScore = firstFiniteOptionalNumber(
     lead.snapshot_readiness,
     lead.solar_suitability_score
@@ -170,10 +189,10 @@ export default async function ReportViewerPage({
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            <Metric label="Annual savings" value={formatSavedReportValue(annualSavings, "money")} source="Modeled" />
+            <Metric label="Annual bill savings" value={formatSavedReportValue(annualSavings, "money")} source="Modeled" />
             <Metric label="System size" value={formatSavedReportValue(systemSizeKw, "kw")} source="Modeled" />
             <Metric label="Panel count" value={formatSavedReportValue(panelCount, "panels")} source="Saved layout" />
-            <Metric label="Estimated Payback" value={formatSavedReportValue(roiYears, "years")} source="Modeled" />
+            <Metric label="Saved payback estimate" value={annualSavings === 0 && details ? "No payback" : formatSavedReportValue(roiYears, "years")} source="Modeled" />
             <Metric label="Electricity use covered by solar" value={formatSavedReportValue(energyOffset, "percent")} source="Modeled" />
             <Metric
               label="Solar Readiness Score"
@@ -185,6 +204,33 @@ export default async function ReportViewerPage({
               source="Estimated"
             />
           </div>
+          {details ? (
+            <section className="mt-4 rounded-control border border-ridge bg-night/50 p-4" aria-label="Your electricity estimate">
+              <h3 className="text-lg font-semibold text-ink">
+                {formatSavedReportValue(details.bill, "money")} to {formatSavedReportValue(details.remaining, "money")} a month
+              </h3>
+              <p className="mt-1 text-sm leading-6 text-ink-muted">
+                Estimated first-year electric bill before solar payments, based on {details.annualKwh.toLocaleString("en-US")} kWh
+                of usable solar electricity per year.
+              </p>
+              <h3 className="mt-4 font-semibold text-ink">Check a cash quote</h3>
+              <p className="mt-1 text-sm leading-6 text-ink-muted">{details.quoteCheck}</p>
+              <p className="mt-1 text-xs leading-5 text-ink-muted">
+                Assumes flat yearly savings. Excludes financing, equipment degradation, maintenance, replacements and discounting.
+              </p>
+              <details className="mt-2 text-sm leading-6 text-ink-muted">
+                <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-sky-200">Assumptions saved with this report</summary>
+                <p>{details.conversion}. {details.consumption}.</p>
+                <p className="mt-2">Electricity: {details.rates}. Your actual utility plan may differ.</p>
+                <p className="mt-2">The utility-only bill grows {details.escalation} per year in this example, not as a prediction.</p>
+                <p className="mt-2">Cash estimate: {details.price}. Arizona market reference dated {details.marketDate}, not an installer quote.</p>
+              </details>
+              {annualSavings !== null && panelCount !== null && panelCount > 0 && systemSizeKw !== null && systemSizeKw > 0 && (
+                <SavedLoanOffer key={lead.id} annualSavings={annualSavings}
+                  layout={`${panelCount} ${panelCount === 1 ? "panel" : "panels"}, ${systemSizeKw} kW`} />
+              )}
+            </section>
+          ) : null}
         </article>
 
         <article className="rounded-card border border-white/10 bg-slate-950/50 p-5">
@@ -317,7 +363,7 @@ async function getLead(leadId: string) {
 
   const supabase = getSupabaseAdminClient();
   const selects = [
-    "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score, snapshot_metrics:report_snapshot->metrics, snapshot_panel_count:report_snapshot->>panelCount, snapshot_readiness:report_snapshot->>solarReadinessScore",
+    "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score, snapshot_metrics:report_snapshot->metrics, snapshot_panel_count:report_snapshot->>panelCount, snapshot_readiness:report_snapshot->>solarReadinessScore, snapshot_basis:report_snapshot->estimateBasis, snapshot_bill:report_snapshot->monthlyBill",
     "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh, roi_years, energy_offset_pct, solar_suitability_score",
     "id, name, address, estimated_savings, panel_count, system_size_kw, annual_savings, annual_energy_kwh",
     "id, name, address, estimated_savings",
@@ -334,15 +380,11 @@ async function getLead(leadId: string) {
       return data;
     }
 
-    if (!error || !shouldRetryLegacySelect(error.message)) {
-      if (error) {
-        console.error("[report-viewer-lead]", error.message);
-      }
-      return null;
-    }
+    if (!error) return null;
+    if (!shouldRetryLegacySelect(error.message)) break;
   }
 
-  return null;
+  throw new Error("Saved report lookup unavailable");
 }
 
 function isUuid(value: string) {

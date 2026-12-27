@@ -10,6 +10,8 @@ test("anonymous lead submission cannot read or overwrite an existing homeowner",
     SUPABASE_URL: "http://127.0.0.1:9", SUPABASE_SERVICE_ROLE_KEY: "fake-test-service-key",
     REPORT_SIGNING_SECRET: "isolated-regression-signing-secret", DISABLE_EMAIL_SENDING: "true",
     TURNSTILE_SECRET_KEY: "", MAINTENANCE_MODE: "false",
+    FOURFOLD_ATTRIBUTION_ENDPOINT: "http://127.0.0.1:9/api/conversions",
+    FOURFOLD_ATTRIBUTION_SECRET: `00000000-0000-4000-8000-000000000001.${"a".repeat(43)}`,
   };
   const previous = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
   Object.assign(process.env, environment);
@@ -21,11 +23,16 @@ test("anonymous lead submission cannot read or overwrite an existing homeowner",
   const leadId = "e7622e31-cac4-4598-a3eb-80531e9ae85b";
   let duplicate = true;
   let inserted: Record<string, unknown> = {};
+  let fourfoldCalls = 0;
   const requests: Array<{ path: string; method: string }> = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     assert.equal(url.origin, "http://127.0.0.1:9", "Tests must never contact a real service");
     const method = init?.method ?? "GET";
+    if (url.pathname === "/api/conversions") {
+      fourfoldCalls += 1;
+      return new Response(null, { status: 204 });
+    }
     requests.push({ path: url.pathname, method });
     if (url.pathname.includes("/rpc/enforce_request_rate_limit")) return Response.json({ allowed: true, current_count: 1 });
     if (url.pathname === "/rest/v1/leads") {
@@ -52,7 +59,7 @@ test("anonymous lead submission cannot read or overwrite an existing homeowner",
     roofAnalysisProof: buildRoofAnalysisProof({ address: TEST_ADDRESS, analysis }),
     reportSnapshot: buildSolarReportSnapshot({ address: TEST_ADDRESS, analysis, activePanelCount: 10, monthlyBill: 200 }),
   };
-  const request = (payload: typeof body) => new Request("http://localhost/api/leads", {
+  const request = (payload: typeof body & { electricBillRange?: string; annualSavings?: number }) => new Request("http://localhost/api/leads", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   });
   const conflict = await POST(request(body));
@@ -64,10 +71,22 @@ test("anonymous lead submission cannot read or overwrite an existing homeowner",
   duplicate = false;
   const response = await POST(request({ ...body, email: "different@example.test" }));
   assert.equal(response.status, 200, await response.clone().text());
-  assert.equal(inserted.annual_energy_kwh, 6800);
-  assert.equal(inserted.annual_savings, estimateAnnualSolarSavings({ annualKwh: 6800, monthlyBill: 200 }));
+  assert.equal(inserted.annual_energy_kwh, 5780);
+  assert.equal(inserted.annual_savings, estimateAnnualSolarSavings({ annualKwh: 5780, monthlyBill: 200 }));
+  const smallBill = await POST(request({
+    ...body, email: "small-bill@example.test", monthlyBill: 14, electricBillRange: "$400 or more", annualSavings: 5000,
+  }));
+  assert.equal(smallBill.status, 200, await smallBill.clone().text());
+  assert.equal(inserted.annual_savings, 0, "zero verified savings must not be replaced by the submitted value");
+  assert.equal(inserted.electric_bill_range, "Under $100");
+  assert.equal(inserted.roi_years, null);
+  const largeBill = await POST(request({ ...body, email: "large-bill@example.test", monthlyBill: 5000 }));
+  assert.equal(largeBill.status, 200, await largeBill.clone().text());
+  assert.equal(inserted.monthly_bill, 5000);
+  assert.equal(inserted.electric_bill_range, "$400 or more");
   assert.deepEqual(original, originalCopy);
   assert.equal(requests.some((item) => item.path === "/rest/v1/leads" && item.method === "GET"), false);
+  assert.equal(fourfoldCalls, 0, "report-only saves must not produce consultation conversions");
 });
 
 test("only a saved installer opt-in is a conversion and Fourfold failure does not change success", async (t) => {

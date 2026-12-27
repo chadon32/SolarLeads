@@ -213,6 +213,7 @@ export function HomeClient({
   const [monthlyBill, setMonthlyBill] = useState(startingMonthlyBill);
   const [backgroundControlSlot, setBackgroundControlSlot] = useState<HTMLDivElement | null>(null);
   const reportHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDetailsElement | null>(null);
   const [monthlyBillInput, setMonthlyBillInput] = useState(
     String(startingMonthlyBill)
   );
@@ -245,7 +246,7 @@ export function HomeClient({
   const selectedPanel = getPanelById(selectedPanelId);
   const selectedBattery = addBattery ? getBatteryById(batteryOption) : null;
   const selectPanel = useCallback(
-    (nextPanelId: string) => {
+    (nextPanelId: string, requestedCount?: number) => {
       setSelectedPanelId(nextPanelId);
 
       if (!solarData?.validSite) {
@@ -259,7 +260,7 @@ export function HomeClient({
           getInverterOption(selectedInverterType).costAdderPerWatt,
         monthlyBill,
         selectedPanel: getPanelById(nextPanelId),
-        selectedPanelCount: activePanelCount || undefined,
+        selectedPanelCount: requestedCount ?? (activePanelCount || undefined),
       });
 
       setActivePanelCount(estimate.panelCount);
@@ -480,13 +481,40 @@ export function HomeClient({
     reportHeadingRef.current?.focus({ preventScroll: true });
   }, [hasValidAnalysis]);
 
-  const openSendReportTab = () => {
-    setReportTab("send");
+  useEffect(() => {
+    const closeOutsideMenu = (event: PointerEvent) => {
+      const menu = mobileMenuRef.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
+        menu.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", closeOutsideMenu, true);
+    return () => document.removeEventListener("pointerdown", closeOutsideMenu, true);
+  }, []);
+
+  const openReportSection = (tab: DetailTab) => {
+    setReportTab(tab);
     window.requestAnimationFrame(() => {
-      document
-        .getElementById("report-dashboard")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById(`report-tab-${tab}`)?.focus({ preventScroll: true });
+      document.getElementById("report-dashboard")?.scrollIntoView({ block: "start" });
     });
+  };
+  const sectionLinks = hasValidAnalysis
+    ? [{ label: "Bill savings", tab: "savings" }, { label: "Compare panels", tab: "panels" }, { label: "Financing", tab: "financing" }] as const
+    : [{ label: "How it works", href: "#how-it-works" }, { label: "FAQ", href: "#faq" }] as const;
+  const siteLinks = (mobile: boolean) => {
+    const linkClass = mobile
+      ? "flex min-h-11 w-full items-center rounded-card px-3 py-2 text-left hover:bg-white/[0.06]"
+      : "inline-flex min-h-11 items-center transition-colors hover:text-ink";
+    return <>
+      {sectionLinks.map((item) => "tab" in item ? (
+        <button key={item.tab} type="button" className={linkClass} onClick={() => openReportSection(item.tab)}>{item.label}</button>
+      ) : (
+        <a key={item.href} href={item.href} className={linkClass}>{item.label}</a>
+      ))}
+      <Link className={linkClass} href="/solar-guide">Solar guide</Link>
+      <Link className={linkClass} href="/about">About</Link>
+    </>;
   };
 
   const handleNewAddress = () => {
@@ -591,7 +619,7 @@ export function HomeClient({
       {nativeApp || showAnalysis ? null : <CinematicVideoBackground controlSlot={backgroundControlSlot} />}
       {nativeApp || showAnalysis ? null : (
         <>
-          <div className="pointer-events-none fixed inset-0 z-[1] bg-[radial-gradient(circle_at_70%_12%,rgba(242,181,68,0.12),transparent_40%),linear-gradient(90deg,rgba(12,21,34,0.8)_0%,rgba(12,21,34,0.36)_45%,rgba(12,21,34,0.74)_100%)]" />
+          <div className="pointer-events-none fixed inset-0 z-[1] bg-[linear-gradient(180deg,rgba(9,18,31,0.72),rgba(9,18,31,0.68)_36%,rgba(12,21,34,0.36)_72%)]" />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[1] h-1/2 bg-gradient-to-t from-night via-night/60 to-transparent" />
         </>
       )}
@@ -601,50 +629,44 @@ export function HomeClient({
           heroCompact ? "pb-4" : "pb-6 sm:pb-10"
         }`}
       >
-        <nav className="liquid-glass relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-4 rounded-full px-4 py-3 sm:px-6 sm:py-4">
+        <nav aria-label="Main" className="liquid-glass liquid-glass-unclipped relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-2 rounded-full px-3 py-2 max-[380px]:px-2 sm:gap-4 sm:px-6 sm:py-4">
           <Link href="/" className="flex min-h-11 min-w-0 items-center gap-0 sm:gap-3">
             <span className="hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-200/14 text-sky-100 sm:grid">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
             </span>
-            <span className="min-w-0 truncate text-base font-semibold text-ink">{APP_NAME}</span>
+            <span className="min-w-0 truncate text-base font-semibold text-ink max-[380px]:text-sm">{APP_NAME}</span>
           </Link>
 
-          <div className="hidden items-center gap-6 whitespace-nowrap text-sm font-medium text-ink-muted lg:flex">
-            <a className="inline-flex min-h-11 items-center transition-colors hover:text-ink" href="#how-it-works">
-              How it works
-            </a>
-            <a className="inline-flex min-h-11 items-center transition-colors hover:text-ink" href="#faq">
-              FAQ
-            </a>
-            <Link className="inline-flex min-h-11 items-center transition-colors hover:text-ink" href="/solar-guide">
-              Solar guide
-            </Link>
-            <Link className="inline-flex min-h-11 items-center transition-colors hover:text-ink" href="/about">
-              About
-            </Link>
+          <div className="hidden items-center gap-6 whitespace-nowrap text-sm font-semibold text-ink lg:flex">
+            {siteLinks(false)}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <details className="relative lg:hidden">
+            <details ref={mobileMenuRef} className="relative lg:hidden"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
+              onBlur={(event) => {
+                // Safari can focus the non-tabbable page wrapper before a menu button's click.
+                const next = event.relatedTarget;
+                if (next instanceof HTMLElement && next.tabIndex >= 0 && !event.currentTarget.contains(next)) {
+                  event.currentTarget.open = false;
+                }
+              }}
+              onClick={(event) => {
+                if (event.target instanceof Element && event.target.closest("button,a")) event.currentTarget.open = false;
+              }}>
               <summary
                 aria-label="Open site navigation"
                 className="grid h-11 w-11 cursor-pointer list-none place-items-center rounded-full border border-white/10 bg-white/[0.06] text-sm font-semibold text-ink"
               >
                 Menu
               </summary>
-              <div className="absolute right-0 top-14 z-30 grid min-w-48 gap-1 rounded-card border border-ridge bg-dusk p-2 shadow-overlay text-left text-sm text-ink backdrop-blur-xl">
-                <a className="flex min-h-11 items-center rounded-card px-3 py-2 hover:bg-white/[0.06]" href="#how-it-works">
-                  How it works
-                </a>
-                <a className="flex min-h-11 items-center rounded-card px-3 py-2 hover:bg-white/[0.06]" href="#faq">
-                  FAQ
-                </a>
-                <Link className="flex min-h-11 items-center rounded-card px-3 py-2 hover:bg-white/[0.06]" href="/solar-guide">
-                  Solar guide
-                </Link>
-                <Link className="flex min-h-11 items-center rounded-card px-3 py-2 hover:bg-white/[0.06]" href="/about">
-                  About
-                </Link>
+              <div className="absolute -right-14 top-14 z-30 grid min-w-48 gap-1 rounded-card border border-ridge bg-dusk p-2 shadow-overlay text-left text-sm text-ink backdrop-blur-xl">
+                {siteLinks(true)}
               </div>
             </details>
             <a
@@ -652,23 +674,25 @@ export function HomeClient({
               onClick={(event) => {
                 if (hasValidAnalysis) {
                   event.preventDefault();
-                  openSendReportTab();
+                  openReportSection("send");
                 }
               }}
-              className="btn btn-primary gap-2 px-4 py-3 sm:px-5"
+              className="btn btn-primary gap-2 px-4 py-3 max-[380px]:px-3 sm:px-5"
             >
               <span className="hidden sm:inline">
                 {hasValidAnalysis ? "Send my full report" : "Analyze my roof"}
               </span>
-              <span className="sm:hidden">{hasValidAnalysis ? "Send report" : "Analyze"}</span>
+              <span className="sm:hidden">
+                {hasValidAnalysis ? <><span className="max-[380px]:sr-only">Send </span>Report</> : "Analyze"}
+              </span>
             </a>
           </div>
         </nav>
 
-        <div className={`flex flex-1 items-center ${heroCompact ? "py-5" : "py-7 sm:py-10 lg:py-14"}`}>
-          <div className={`mx-auto text-center ${heroCompact ? "max-w-5xl" : "max-w-4xl"}`}>
+        <div className={`flex flex-1 items-center ${heroCompact ? "pt-4" : "py-6 sm:py-10 lg:py-12"}`}>
+          <div className={`mx-auto w-full min-w-0 text-center ${heroCompact ? "max-w-6xl" : "max-w-4xl"}`}>
             {heroCompact ? (
-              <div className="mx-auto mb-4 rounded-card border border-ridge bg-dusk px-4 py-4 text-left sm:px-6 sm:py-5">
+              <div className="mx-auto rounded-card border border-ridge bg-dusk px-4 py-4 text-left sm:px-6 sm:py-5">
                 <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
                   <div className="min-w-0">
                     <p className="text-sm text-ink-dim">
@@ -684,9 +708,6 @@ export function HomeClient({
                   </div>
                   {hasValidAnalysis ? (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 lg:shrink-0 lg:justify-end">
-                      <button type="button" onClick={openSendReportTab} className="btn btn-primary hidden sm:inline-flex">
-                        Send my full report
-                      </button>
                       <button
                         type="button"
                         onClick={openScenarioShare}
@@ -705,7 +726,7 @@ export function HomeClient({
                     <dl data-testid="report-kpi-grid" className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
                       <ReportMiniMetric label="Solar readiness" value={`${reportMetrics.score}/100`} />
                       <ReportMiniMetric label="Panels" value={`${reportMetrics.panelCount}`} />
-                      <ReportMiniMetric label="Annual savings" value={formatMoney(reportMetrics.annualSavings)} highlight />
+                      <ReportMiniMetric label="Annual savings" value={formatMoney(reportMetrics.annualSavings)} highlight onClick={() => openReportSection("savings")} />
                       <ReportMiniMetric label="System size" value={`${reportMetrics.systemKw.toFixed(1)} kW`} />
                     </dl>
                     <div className="flex items-center gap-3 md:justify-end">
@@ -730,20 +751,19 @@ export function HomeClient({
               </div>
             ) : (
               <>
-            <div className="liquid-glass mx-auto inline-flex items-center gap-3 rounded-full px-4 py-2 text-sm font-medium text-ink-muted">
+            <div className="mx-auto inline-flex items-center gap-2 text-sm font-semibold text-amber-100">
               <span aria-hidden="true" className="h-2 w-2 rounded-full bg-sun" />
               Free Arizona solar calculator
             </div>
 
             <h1
-              className="font-editorial mt-5 max-w-5xl text-[2.6rem] leading-[0.9] tracking-[-0.05em] text-ink drop-shadow-[0_14px_50px_rgba(0,0,0,0.48)] sm:mt-6 sm:text-5xl md:text-6xl lg:text-7xl"
+              className="font-editorial mx-auto mt-3 max-w-[18ch] text-balance text-[clamp(2.45rem,11vw,3.4rem)] leading-[1.04] tracking-[-0.012em] text-ink drop-shadow-md sm:text-6xl lg:max-w-none lg:text-[4.5rem]"
             >
               See your roof&rsquo;s solar potential in 3D.
             </h1>
 
-            <p className="mx-auto mt-4 max-w-2xl text-[0.95rem] leading-6 text-ink-muted sm:mt-5 sm:text-lg sm:leading-7">
-              See where panels fit, how much sun your roof gets, and what you could
-              save. Free, and an installer contacts you only if you ask.
+            <p className="mx-auto mt-4 max-w-xl text-pretty text-base leading-6 text-ink sm:text-lg sm:leading-7">
+              Check panel placement, sunlight and bill savings before you talk to an installer. No account or phone number needed.
             </p>
               </>
             )}
@@ -754,7 +774,7 @@ export function HomeClient({
               id="address-estimate"
               disabled={!formReady}
               aria-busy={!formReady}
-              className={`liquid-glass liquid-glass-unclipped min-w-0 rounded-card p-4 sm:p-5 ${
+              className={`min-w-0 rounded-card border border-white/20 bg-night/90 p-4 shadow-overlay backdrop-blur-md sm:p-5 ${
                 heroCompact ? "mt-0" : "mt-5 sm:mt-7"
               }`}
             >
@@ -927,6 +947,7 @@ export function HomeClient({
                     signedRoofAnalysis={signedRoofAnalysis}
                     activePanelCount={activePanelCount}
                     initialMonthlyBill={monthlyBill}
+                    onMonthlyBillChange={applyMonthlyBill}
                     lat={selectedLocation?.lat}
                     lng={selectedLocation?.lng}
                     selectedInverterType={selectedInverterType}
@@ -1259,7 +1280,7 @@ const howItWorksSteps = [
   },
   {
     title: "Get the full report",
-    copy: "We email you a PDF. An installer contacts you only if you ask.",
+    copy: "We email a secure report link with a PDF download. An installer contacts you only if you ask.",
   },
 ];
 
@@ -1289,15 +1310,21 @@ function FaqSection() {
 function ReportMiniMetric({
   highlight = false,
   label,
+  onClick,
   value,
 }: {
   highlight?: boolean;
   label: string;
+  onClick?: () => void;
   value: string;
 }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-sm text-ink-dim">{label}</dt>
+    <div className="relative min-w-0">
+      <dt className="text-sm text-ink-muted">{onClick ? (
+        <button type="button" onClick={onClick} className="inline-flex items-center gap-1 text-sky-200 underline underline-offset-4 after:absolute after:inset-0">
+          {label}<ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      ) : label}</dt>
       <dd className={`mt-0.5 text-xl font-semibold tabular-nums ${highlight ? "text-sun" : "text-ink"}`}>{value}</dd>
     </div>
   );

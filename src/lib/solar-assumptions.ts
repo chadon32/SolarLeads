@@ -1,5 +1,9 @@
-// Rounded from EIA's April 2026 Arizona residential average of 15.48 cents/kWh.
+// Rounded from EIA's October 2026 Arizona residential average of 15.46 cents/kWh.
 export const ARIZONA_AVG_RATE_PER_KWH = 0.155;
+export const ARIZONA_RATE_SOURCE = {
+  label: "EIA Arizona residential average, October 2026",
+  url: "https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_6_a",
+} as const;
 export const ARIZONA_AVG_ANNUAL_HOME_KWH = 14_000;
 
 /**
@@ -31,12 +35,14 @@ export const STANDARD_PANEL_WATTS = 400;
 /**
  * Arizona cash-installation benchmark, including equipment and installation.
  * It is a market planning assumption, not a panel MSRP or installer quote.
+ * Low and high are the published $24,903 and $33,693 examples for 13.18 kW
+ * divided by 13,180 W, then rounded to cents. Not a confidence interval.
  */
 export const ARIZONA_INSTALLED_COST_MARKET = {
-  asOf: "2026-07-24",
-  averagePerWatt: 2.3,
-  highPerWatt: 2.65,
-  lowPerWatt: 1.96,
+  asOf: "2026-12-18",
+  averagePerWatt: 2.22,
+  highPerWatt: 2.56,
+  lowPerWatt: 1.89,
   sourceLabel: "EnergySage Arizona marketplace",
   sourceUrl: "https://www.energysage.com/local-data/solar-panel-cost/az/",
 } as const;

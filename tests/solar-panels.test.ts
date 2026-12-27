@@ -57,9 +57,9 @@ test("panel dimensions convert to the physical footprint used by map and 3D layo
 });
 
 test("catalog pricing uses one sourced Arizona installed-cost benchmark", () => {
-  assert.equal(INSTALLED_COST_PER_WATT, 2.3);
-  assert.equal(ARIZONA_INSTALLED_COST_MARKET.lowPerWatt, 1.96);
-  assert.equal(ARIZONA_INSTALLED_COST_MARKET.highPerWatt, 2.65);
+  assert.equal(INSTALLED_COST_PER_WATT, 2.22);
+  assert.equal(ARIZONA_INSTALLED_COST_MARKET.lowPerWatt, 1.89);
+  assert.equal(ARIZONA_INSTALLED_COST_MARKET.highPerWatt, 2.56);
 
   for (const panel of SOLAR_PANELS) {
     assert.equal(panel.installedCostPerWatt, INSTALLED_COST_PER_WATT);
@@ -85,12 +85,12 @@ test("installed price uses exact module watts instead of rounded display kW", ()
 
 test("all catalog modules use exact watts in a 20-panel installed estimate", () => {
   const expectedCosts = new Map([
-    ["rec-alpha-pure-rx", 19_780],
-    ["qcells-q-peak-duo", 18_400],
-    ["canadian-solar-hiku6", 18_860],
-    ["sunpower-maxeon-6", 19_320],
-    ["jinko-tiger-neo", 19_090],
-    ["panasonic-evervolt", 18_860],
+    ["rec-alpha-pure-rx", 19_092],
+    ["qcells-q-peak-duo", 17_760],
+    ["canadian-solar-hiku6", 18_204],
+    ["sunpower-maxeon-6", 18_648],
+    ["jinko-tiger-neo", 18_426],
+    ["panasonic-evervolt", 18_204],
   ]);
 
   for (const panel of SOLAR_PANELS) {

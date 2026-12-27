@@ -2,6 +2,46 @@ import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "playwright/test";
 
+test("a private report uses its own price and rates; a legacy report never invents them", async ({ page }) => {
+  const openReceipt = async (number: number) => {
+    const id = "00000000-0000-4000-8000-" + String(number).padStart(12, "0");
+    const exp = Date.now() + 3600000;
+    const token = createHmac("sha256", "synthetic-preview-report-signing-secret-only").update(id + ":" + exp).digest("hex");
+    await page.goto("/report/" + id + "?" + new URLSearchParams({ exp: String(exp), token }));
+    await expect(page.getByRole("heading", { name: "Solar report for QA Homeowner 0" + number })).toBeVisible();
+  };
+  const saved = page.getByRole("region", { name: "Your electricity estimate" });
+  await openReceipt(1);
+  await expect(saved.getByRole("heading", { name: "$200 to $33 a month" })).toBeVisible();
+  await expect(saved).toContainText("$40,000");
+  await saved.locator("summary").click();
+  await expect(saved.getByText(/\$0\.180\/kWh retail/)).toBeVisible();
+  await expect(saved).toContainText("$0.04000/kWh exported");
+  await expect(saved).toContainText("83% of modeled DC");
+  await expect(saved).toContainText("$2.00/W installed");
+  await expect(saved).toContainText("2026-02-01");
+  const loan = saved.getByRole("region", { name: "Written loan offer" });
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" || new URL(request.url()).pathname.startsWith("/api/") ||
+        request.url().includes("121.45")) requests.push(request.method());
+  });
+  await loan.getByRole("button", { name: "Check a written loan offer" }).click();
+  await loan.getByLabel("Total term (months)").fill("240");
+  await loan.getByLabel("Starting monthly payment ($)").fill("121.45");
+  await loan.getByLabel(/Payments outside/).fill("0");
+  await expect(loan.getByRole("status")).toContainText("$29,148.00");
+  // The signed sample saved $2,000/year, not a newly priced estimate.
+  await expect(loan.getByRole("status")).toContainText("$45.22 less per month");
+  expect(page.url()).not.toContain("121.45");
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await openReceipt(2);
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Written loan offer" })).toHaveCount(0);
+  await expect(page.getByText(/Arizona market reference dated/)).toHaveCount(0);
+});
+
 test("a homeowner can compare and take proposal figures from a signed local fixture receipt without writing or opening the PDF", async ({ page, context }) => {
   const id = "00000000-0000-4000-8000-000000000002";
   const exp = Date.now() + 3600000;

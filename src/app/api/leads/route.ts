@@ -23,6 +23,7 @@ import {
   normalizePhone,
 } from "@/lib/lead-normalization";
 import { deriveLeadSubmissionNumbers } from "@/lib/lead-submission";
+import { getBillRangeByMonthlyBill } from "@/lib/lead-form-values";
 import { formatName } from "@/lib/name-format";
 import {
   sendLeadNotifications,
@@ -361,6 +362,7 @@ export async function POST(request: Request) {
       reportSnapshot
     );
     const monthlyBill = leadNumbers.monthlyBill;
+    const electricBillRange = getBillRangeByMonthlyBill(monthlyBill);
     const panelCount = leadNumbers.panelCount;
     const estimatedSavings = leadNumbers.annualSavings;
     const twentyYearSavings = leadNumbers.twentyYearSavings;
@@ -395,7 +397,7 @@ export async function POST(request: Request) {
       completedReportRequest: quoteRequested || pdfGenerated,
       email,
       energyOffsetPct: leadNumbers.energyOffsetPct,
-      electricBillRange: body.electricBillRange,
+      electricBillRange,
       monthlyBill,
       name,
       ownsHome,
@@ -432,6 +434,7 @@ export async function POST(request: Request) {
       panelCount === null ||
       panelCount < 1 ||
       estimatedSavings === null ||
+      !(reportSnapshot.metrics.annualKwh > 0) ||
       (reportSnapshot && !addressesMatch(address, reportSnapshot.address)) ||
       (quoteRequested && !preferredContactMethod) ||
       (quoteRequested &&
@@ -541,7 +544,7 @@ export async function POST(request: Request) {
       battery_cost: selectedBattery?.cost ?? null,
       battery_model: selectedBattery?.model ?? null,
       best_time_to_contact: bestTimeToContact,
-      electric_bill_range: toNullableText(body.electricBillRange),
+      electric_bill_range: electricBillRange,
       energy_offset_pct: leadNumbers.energyOffsetPct,
       follow_up_notes: quoteNotes,
       follow_up_status: quoteRequested ? "Quote requested" : "Not started",
@@ -715,7 +718,7 @@ export async function POST(request: Request) {
           address,
           adminReportUrl: reportUrl,
           annualSavings: estimatedSavings,
-          electricBillRange: toNullableText(body.electricBillRange),
+          electricBillRange,
           email: safeEmail,
           leadId: data.id,
           installerContactConsent: quoteRequested,

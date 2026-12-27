@@ -72,6 +72,7 @@ type LeadCaptureFormProps = {
   signedRoofAnalysis?: RoofAnalysis | null;
   activePanelCount?: number;
   initialMonthlyBill?: number;
+  onMonthlyBillChange?: (bill: number) => void;
   lat?: number;
   lng?: number;
   selectedInverterType?: InverterType;
@@ -237,6 +238,7 @@ export function LeadCaptureForm({
   signedRoofAnalysis,
   activePanelCount,
   initialMonthlyBill = 200,
+  onMonthlyBillChange,
   lat,
   lng,
   selectedInverterType = "string",
@@ -296,25 +298,18 @@ export function LeadCaptureForm({
     };
   }, []);
 
-  useEffect(() => {
-    const handle = window.requestAnimationFrame(() => {
-      setValues((current) =>
-        current.address === formatDisplayAddress(initialAddress) &&
-        current.monthlyBill === String(initialMonthlyBill) &&
-        current.electricBillRange === getBillRangeByMonthlyBill(initialMonthlyBill)
-          ? current
-          : {
-              ...current,
-              address: formatDisplayAddress(initialAddress),
-              electricBillRange: getBillRangeByMonthlyBill(initialMonthlyBill),
-              monthlyBill: String(initialMonthlyBill),
-            }
-      );
-      setErrors((current) => ({ ...current, address: undefined }));
+  // The dashboard is keyed by address. Only sync a changed bill here; keep
+  // contact edits and any address mismatch visible until the user fixes it.
+  const [lastBill, setLastBill] = useState(initialMonthlyBill);
+  if (lastBill !== initialMonthlyBill) {
+    setLastBill(initialMonthlyBill);
+    setValues({
+      ...values,
+      electricBillRange: getBillRangeByMonthlyBill(initialMonthlyBill),
+      monthlyBill: String(initialMonthlyBill),
     });
-
-    return () => window.cancelAnimationFrame(handle);
-  }, [initialAddress, initialMonthlyBill]);
+    setErrors({ ...errors, electricBillRange: undefined, monthlyBill: undefined });
+  }
 
   const validate = () => {
     const nextErrors: Partial<Record<keyof FormValues, string>> = {};
@@ -554,7 +549,8 @@ export function LeadCaptureForm({
     const totalFederalTaxCredit = activeEstimate?.taxCredit ?? 0;
     const totalNetSystemCost = activeEstimate?.netCostAfterCredit ?? 0;
 
-    if (!analysis?.validSite || !metrics || metrics.panelCount < 1 || !Number.isFinite(metrics.annualSavings) || metrics.annualSavings < 0) {
+    if (!analysis?.validSite || !metrics || metrics.panelCount < 1 || !(metrics.annualKwh > 0) ||
+        !Number.isFinite(metrics.annualSavings) || metrics.annualSavings < 0) {
       setStatus("error");
       setMessage("Complete a valid Solar API roof analysis before generating the report.");
       return;
@@ -626,7 +622,7 @@ export function LeadCaptureForm({
           roofAnalysisProof: analysisProof ?? undefined,
           signedRoofAnalysis: signedRoofAnalysis ?? undefined,
           energyOffsetPct: metrics.coveragePct,
-          solarSuitabilityScore: analysis.rooftopConfidenceScore,
+          solarSuitabilityScore: reportSnapshot.solarReadinessScore,
           roofAreaSqm: getRoofAreaM2(analysis),
           usableAreaSqm: getUsableAreaM2(analysis),
           roofPitchDegrees: metrics.avgPitchDeg,
@@ -756,7 +752,7 @@ export function LeadCaptureForm({
             <div>
               <h3 className="text-2xl font-semibold text-ink">Send my full solar report</h3>
               <p className="mt-2 max-w-xl text-[0.9375rem] leading-7 text-ink-muted">
-              We&rsquo;ll email you the full PDF report for this estimate. You can also ask an installer to discuss it. A phone number is not needed for a report or email follow-up.
+              We&rsquo;ll email a secure link to view or download your PDF. Installer contact is optional. A phone number is not needed for a report or email follow-up.
               </p>
             </div>
             <p className="text-sm text-ink-dim">
@@ -837,14 +833,16 @@ export function LeadCaptureForm({
               value={exactBill ? exactBillChoice : values.electricBillRange}
               onChange={(value) => {
                 setExactBill(value === exactBillChoice);
-                if (value === exactBillChoice) return;
+                if (value === exactBillChoice || value === values.electricBillRange) return;
                 updateField("electricBillRange", value);
                 const nextMonthlyBill = getMonthlyBillFromRange(value);
                 updateField("monthlyBill", String(nextMonthlyBill));
+                onMonthlyBillChange?.(nextMonthlyBill);
               }}
               options={billChoices}
               error={errors.electricBillRange || (!exactBill ? errors.monthlyBill : undefined)}
-              helperText="Choose a range for a quick estimate, or enter the amount from your bill."
+              helperText={exactBill ? "Enter the monthly amount from your bill." :
+                `Your report uses $${Number(values.monthlyBill).toLocaleString("en-US")}/month. Choosing a different range uses a typical amount in that range.`}
             />
             {exactBill && (
               <Field label="Exact monthly amount" required prefix="$" inputMode="numeric" placeholder="e.g. 211"
@@ -853,6 +851,7 @@ export function LeadCaptureForm({
                   const amount = readWholeMonthlyBill(raw);
                   updateField("monthlyBill", raw);
                   updateField("electricBillRange", amount === null ? "" : getBillRangeByMonthlyBill(amount));
+                  if (amount !== null) onMonthlyBillChange?.(amount);
                 }} />
             )}
             <div className="sm:col-span-2">

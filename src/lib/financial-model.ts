@@ -6,6 +6,7 @@ export type TwentyYearSolarCostInput = {
 };
 
 export const FEDERAL_RESIDENTIAL_SOLAR_CREDIT_END_YEAR = 2025;
+export const DEFAULT_UTILITY_ESCALATION = 0.03;
 
 export function getFederalResidentialSolarCreditRate(
   installationYear = new Date().getFullYear()
@@ -53,7 +54,7 @@ export function calculateTwentyYearSolarCosts({
   annualSavings,
   monthlyBill,
   totalSolarPayments,
-  utilityEscalationRate = 0.03,
+  utilityEscalationRate = DEFAULT_UTILITY_ESCALATION,
 }: TwentyYearSolarCostInput): TwentyYearSolarCosts {
   const safeMonthlyBill = Math.max(0, finiteNumber(monthlyBill));
   const safeAnnualSavings = Math.max(0, finiteNumber(annualSavings));
@@ -80,7 +81,7 @@ export function calculateTwentyYearSolarCosts({
 
 export function calculateTwentyYearUtilityCost(
   monthlyBill: number,
-  utilityEscalationRate = 0.03
+  utilityEscalationRate = DEFAULT_UTILITY_ESCALATION
 ) {
   const safeMonthlyBill = Math.max(0, finiteNumber(monthlyBill));
   const safeEscalationRate = Math.max(0, finiteNumber(utilityEscalationRate));

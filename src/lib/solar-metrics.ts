@@ -22,6 +22,7 @@ export {
 } from "@/lib/solar-assumptions";
 
 import { getSelectedPanelEnergy } from "@/lib/selected-panel-energy";
+import { AC_OUTPUT_FACTOR, estimateAnnualAcKwh } from "@/lib/solar-production";
 import { estimateAnnualSolarSavings } from "@/lib/solar-savings";
 
 const compassLabels = [
@@ -51,6 +52,7 @@ const METERS_PER_DEGREE_LAT = 111_320;
  */
 export const PRELIMINARY_ROOF_EDGE_RESERVE_METERS = 0.9144;
 export const PRELIMINARY_PANEL_PACKING_FACTOR = 0.85;
+export const PRACTICAL_PANEL_FLOOR = 8;
 
 export type SharedSolarMetrics = {
   panelCount: number;
@@ -192,13 +194,15 @@ export function getTargetAnnualUsageKwh(monthlyBill?: number | null) {
  */
 export function getRecommendedPanelCount(
   analysis: RoofAnalysis,
-  options: { monthlyBill?: number | null } = {}
+  options: { monthlyBill?: number | null; moduleWatts?: number } = {}
 ) {
+  const providerWatts = analysis.panelCapacityWatts > 0 ? analysis.panelCapacityWatts : STANDARD_PANEL_WATTS;
+  const moduleWatts = options.moduleWatts && options.moduleWatts > 0 ? options.moduleWatts : providerWatts;
   return getRecommendedPanelCountForTarget({
     maxPanelCount: getMaxPanelCount(analysis),
     solarPanelConfigs: analysis.solarPanelConfigs,
     solarPanels: analysis.solarPanels,
-    targetAnnualKwh: getTargetAnnualUsageKwh(options.monthlyBill),
+    targetAnnualKwh: getTargetAnnualUsageKwh(options.monthlyBill) * (providerWatts / moduleWatts),
     fallbackAnnualKwh:
       analysis.panelCount > 0
         ? analysis.annualKwh / Math.max(analysis.panelCount, 1)
@@ -218,35 +222,41 @@ export function getRecommendedPanelCountForTarget(params: {
     return 0;
   }
 
-  const targetAnnualKwh = Math.max(0, params.targetAnnualKwh);
-  const configs = [...params.solarPanelConfigs]
-    .filter((config) => config.panelsCount > 0 && config.yearlyEnergyDcKwh > 0)
-    .sort((left, right) => left.panelsCount - right.panelsCount);
+  // Compare like units: household usage is AC, provider yields are DC.
+  const targetDcKwh = Math.max(0, params.targetAnnualKwh) / AC_OUTPUT_FACTOR;
 
   let recommended = maxPanelCount;
 
-  if (configs.length) {
-    const meetingTarget = configs.find(
-      (config) => config.yearlyEnergyDcKwh >= targetAnnualKwh
-    );
-    recommended = meetingTarget?.panelsCount ?? configs.at(-1)!.panelsCount;
-  } else if (params.solarPanels.length) {
+  if (params.solarPanels.length >= maxPanelCount) {
+    // Available positions are more granular than the provider's sparse presets.
     let energySum = 0;
-    recommended = maxPanelCount;
-    for (let index = 0; index < params.solarPanels.length; index += 1) {
+    for (let index = 0; index < maxPanelCount; index += 1) {
       energySum += Math.max(params.solarPanels[index]?.yearlyEnergyDcKwh ?? 0, 0);
-      if (energySum >= targetAnnualKwh) {
+      if (energySum >= targetDcKwh) {
         recommended = index + 1;
         break;
       }
     }
-  } else if (params.fallbackAnnualKwh && params.fallbackAnnualKwh > 0) {
-    recommended = Math.ceil(targetAnnualKwh / params.fallbackAnnualKwh);
+  } else {
+    const configs = params.solarPanelConfigs
+      .filter((config) => config.panelsCount > 0 && config.yearlyEnergyDcKwh > 0)
+      .sort((left, right) => left.panelsCount - right.panelsCount);
+    const upper = configs.findIndex((config) => config.yearlyEnergyDcKwh >= targetDcKwh);
+    if (upper >= 0) {
+      const high = configs[upper];
+      const low = configs[upper - 1] ?? { panelsCount: 0, yearlyEnergyDcKwh: 0 };
+      const fraction = (targetDcKwh - low.yearlyEnergyDcKwh) / (high.yearlyEnergyDcKwh - low.yearlyEnergyDcKwh);
+      recommended = Math.ceil(low.panelsCount + fraction * (high.panelsCount - low.panelsCount));
+    } else {
+      const last = configs.at(-1);
+      const perPanel = last ? last.yearlyEnergyDcKwh / last.panelsCount : params.fallbackAnnualKwh;
+      if (perPanel && perPanel > 0) recommended = Math.ceil(targetDcKwh / perPanel);
+    }
   }
 
   // Keep a usable residential floor when the roof can support it, without
   // forcing max packing on large multi-face homes.
-  const practicalFloor = Math.min(8, maxPanelCount);
+  const practicalFloor = Math.min(PRACTICAL_PANEL_FLOOR, maxPanelCount);
   recommended = Math.max(practicalFloor, Math.floor(recommended));
 
   return clamp(recommended, 1, maxPanelCount);
@@ -257,17 +267,16 @@ export function buildSolarMetrics(
   options: {
     monthlyBill?: number | null;
     selectedPanelCount?: number | null;
+    /** Already computed for the chosen module dimensions and physical layout. */
+    selectedFit?: { annualKwh: number; maxPanelsFit: number; systemKw: number; netCost: number };
   } = {}
 ): SharedSolarMetrics {
   const maxPanelCount = getMaxPanelCount(analysis);
-  const defaultPanelCount = getRecommendedPanelCount(analysis, {
-    monthlyBill: options.monthlyBill,
-  });
   const panelCount =
-    maxPanelCount > 0
+    maxPanelCount > 0 && options.selectedFit?.maxPanelsFit !== 0
       ? Math.floor(
           clamp(
-            options.selectedPanelCount ?? defaultPanelCount,
+            options.selectedPanelCount ?? getRecommendedPanelCount(analysis, { monthlyBill: options.monthlyBill }),
             1,
             maxPanelCount
           )
@@ -276,14 +285,15 @@ export function buildSolarMetrics(
   const grossRoofAreaM2 = getRoofAreaM2(analysis);
   const usableRoofAreaM2 = getUsableAreaM2(analysis);
   const avgPitchDeg = getAveragePitchDeg(analysis);
-  const annualKwh = getAnnualKwhForPanelCount(analysis, panelCount);
+  const fit = options.selectedFit?.maxPanelsFit === panelCount ? options.selectedFit : null;
+  const annualKwh = fit?.annualKwh ?? getAnnualKwhForPanelCount(analysis, panelCount);
   const annualBill =
     options.monthlyBill && options.monthlyBill > 0 ? options.monthlyBill * 12 : null;
   const annualSavings = estimateAnnualSolarSavings({ annualKwh, monthlyBill: options.monthlyBill });
-  const systemKw = roundTo((panelCount * STANDARD_PANEL_WATTS) / 1000, 1);
+  const systemKw = fit?.systemKw ?? roundTo((panelCount * STANDARD_PANEL_WATTS) / 1000, 1);
   const installedCost = panelCount * STANDARD_PANEL_WATTS * INSTALLED_COST_PER_WATT;
-  const netInstalledCost =
-    installedCost - calculateFederalResidentialSolarCredit(installedCost);
+  const netInstalledCost = fit?.netCost ??
+    (installedCost - calculateFederalResidentialSolarCredit(installedCost));
   const paybackYears =
     annualSavings > 0 ? roundTo(netInstalledCost / annualSavings, 1) : 0;
   const carbonFactorKgPerMwh =
@@ -323,7 +333,7 @@ export function buildSolarMetrics(
       : Math.min(100, Math.round((annualKwh / ARIZONA_AVG_ANNUAL_HOME_KWH) * 100)),
     widthM: roundTo(analysis.widthM, 1),
     depthM: roundTo(analysis.depthM, 1),
-    primaryOrientationLabel: formatCompassDirection(analysis.primaryRoofAzimuth),
+    primaryOrientationLabel: analysis.pitchDeg < 1 ? "Flat" : formatCompassDirection(analysis.primaryRoofAzimuth),
     annualSunlightHours: analysis.annualSunlightHours,
   };
 }
@@ -381,7 +391,7 @@ export function findNearestPanelConfig(
 }
 
 function getAnnualKwhForPanelCount(analysis: RoofAnalysis, panelCount: number) {
-  return Math.round(getSelectedPanelEnergy(analysis, panelCount));
+  return estimateAnnualAcKwh(getSelectedPanelEnergy(analysis, panelCount));
 }
 
 function getAveragePitchDeg(analysis: RoofAnalysis) {

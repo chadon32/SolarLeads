@@ -17,7 +17,7 @@ import {
   type RoofAnalysisViewport,
   type RoofViewportPoint,
 } from "@/lib/roof-analysis-viewport";
-import { calculateFederalResidentialSolarCredit } from "@/lib/financial-model";
+import { calculateFederalResidentialSolarCredit, DEFAULT_UTILITY_ESCALATION } from "@/lib/financial-model";
 import {
   buildPanelCornerLatLngPoints,
   inferPanelRotationDeg,
@@ -27,7 +27,42 @@ import { getSelectedPanelEnergy } from "@/lib/selected-panel-energy";
 import { buildActiveSolarEstimate } from "@/lib/active-solar-estimate";
 import { getPanelDimensionsMeters, type SolarPanel } from "@/lib/solarPanels";
 import { calculateSolarReadinessScore } from "@/lib/solar-advisor";
-import { estimateAnnualSolarSavings } from "@/lib/solar-savings";
+import { estimateAnnualSolarSavings, STANDARD_BILL_ASSUMPTIONS } from "@/lib/solar-savings";
+import { AC_OUTPUT_FACTOR, estimateAnnualAcKwh } from "@/lib/solar-production";
+import { ARIZONA_INSTALLED_COST_MARKET } from "@/lib/solar-assumptions";
+
+export type SavedEstimateBasis = typeof STANDARD_BILL_ASSUMPTIONS & {
+  acFactor: number;
+  utilityEscalation: number;
+  installedCostPerWatt: number;
+  batteryCost: number;
+  marketDate: string;
+};
+
+// Only stamp the model during a trusted rebuild. A saved report may outlive
+// both a utility tariff and the pricing reference used to generate it.
+function captureEstimateBasis(installedCostPerWatt: number, batteryCost?: number | null): SavedEstimateBasis {
+  return {
+    ...STANDARD_BILL_ASSUMPTIONS,
+    acFactor: AC_OUTPUT_FACTOR,
+    utilityEscalation: DEFAULT_UTILITY_ESCALATION,
+    installedCostPerWatt,
+    batteryCost: Math.max(0, numberOr(batteryCost, 0)),
+    marketDate: ARIZONA_INSTALLED_COST_MARKET.asOf,
+  };
+}
+
+export function readEstimateBasis(value: unknown): SavedEstimateBasis | undefined {
+  if (!isRecord(value)) return;
+  const { acFactor, directShare, fixed, retail, exportRate, utilityEscalation, installedCostPerWatt, batteryCost, marketDate } = value;
+  const valid = (n: unknown, max: number): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= max;
+  if (!valid(acFactor, 1) || acFactor === 0 || !valid(directShare, 1) ||
+      !valid(fixed, 5000) || !valid(retail, 10) || retail === 0 || !valid(exportRate, 10) ||
+      !valid(utilityEscalation, 1) || !valid(installedCostPerWatt, 100) || installedCostPerWatt === 0 ||
+      !valid(batteryCost, 1_000_000) || typeof marketDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(marketDate)) return;
+  return { acFactor, directShare, fixed, retail, exportRate, utilityEscalation, installedCostPerWatt, batteryCost, marketDate };
+}
 
 export type ReportSnapshotMetrics = Pick<
   SharedSolarMetrics,
@@ -46,6 +81,7 @@ export type ReportSnapshotMetrics = Pick<
 
 export type SolarReportSnapshot = {
   version: 1;
+  estimateBasis?: SavedEstimateBasis;
   address: string;
   createdAt: string;
   home: RoofViewportPoint | null;
@@ -63,6 +99,7 @@ export function buildSolarReportSnapshot({
   activePanelCount,
   address,
   analysis,
+  estimateBasis,
   lat,
   lng,
   metrics,
@@ -71,6 +108,7 @@ export function buildSolarReportSnapshot({
   activePanelCount?: number | null;
   address: string;
   analysis: RoofAnalysis;
+  estimateBasis?: SavedEstimateBasis;
   lat?: number | null;
   lng?: number | null;
   metrics?: SharedSolarMetrics | null;
@@ -93,6 +131,7 @@ export function buildSolarReportSnapshot({
 
   return {
     version: 1,
+    ...(estimateBasis ? { estimateBasis } : {}),
     address,
     createdAt: new Date().toISOString(),
     home,
@@ -193,8 +232,10 @@ export function normalizeSolarReportSnapshot(
       points: getRoofAnalysisSnapshotPoints(roofAnalysis, home),
     });
 
+  const estimateBasis = metrics === rawMetrics ? readEstimateBasis(candidate.estimateBasis) : undefined;
   return {
     version: 1,
+    ...(estimateBasis ? { estimateBasis } : {}),
     address: typeof candidate.address === "string" ? candidate.address : "",
     createdAt:
       typeof candidate.createdAt === "string"
@@ -284,6 +325,7 @@ export function rebuildTrustedSolarReportSnapshot(
     const dimensions = getPanelDimensionsMeters(options.selectedPanel);
     return buildSolarReportSnapshot({
       activePanelCount: active.panelCount,
+      estimateBasis: captureEstimateBasis(installedCostPerWatt, options.batteryCost),
       address: snapshot.address,
       analysis: {
         ...snapshot.roofAnalysis,
@@ -312,8 +354,8 @@ export function rebuildTrustedSolarReportSnapshot(
   const panelWatts = positiveNumber(options.panelWatts) ?? STANDARD_PANEL_WATTS;
   const providerPanelWatts =
     positiveNumber(snapshot.roofAnalysis.panelCapacityWatts) ?? STANDARD_PANEL_WATTS;
-  const annualKwh = Math.round(
-    baseMetrics.annualKwh * (panelWatts / providerPanelWatts)
+  const annualKwh = estimateAnnualAcKwh(
+    (getSelectedPanelEnergy(snapshot.roofAnalysis, baseMetrics.panelCount) * panelWatts) / providerPanelWatts
   );
   const annualBill = monthlyBill && monthlyBill > 0 ? monthlyBill * 12 : null;
   const annualSavings = estimateAnnualSolarSavings({ annualKwh, monthlyBill: annualBill ? annualBill / 12 : null });
@@ -321,7 +363,7 @@ export function rebuildTrustedSolarReportSnapshot(
   const installedCostPerWatt =
     positiveNumber(options.installedCostPerWatt) ?? INSTALLED_COST_PER_WATT;
   const installedCost =
-    systemKw * 1000 * installedCostPerWatt +
+    Math.round(baseMetrics.panelCount * panelWatts * installedCostPerWatt) +
     Math.max(0, numberOr(options.batteryCost, 0));
   const netCost =
     installedCost - calculateFederalResidentialSolarCredit(installedCost);
@@ -340,6 +382,7 @@ export function rebuildTrustedSolarReportSnapshot(
 
   return buildSolarReportSnapshot({
     activePanelCount: metrics.panelCount,
+    estimateBasis: captureEstimateBasis(installedCostPerWatt, options.batteryCost),
     address: snapshot.address,
     analysis: snapshot.roofAnalysis,
     lat: snapshot.home?.lat,
@@ -401,7 +444,7 @@ export function buildAcceptedPanelAnalysisForReport(
     ...analysis,
     acceptedPanelCount,
     annualKwh,
-    annualSavingsUSD: estimateAnnualSolarSavings({ annualKwh }),
+    annualSavingsUSD: estimateAnnualSolarSavings({ annualKwh: estimateAnnualAcKwh(annualKwh) }),
     originalPanelCandidateCount,
     panelCount: acceptedPanelCount,
     panelHeightMeters,

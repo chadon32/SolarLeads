@@ -5,9 +5,10 @@ import { compareSetups, type EstimateSnapshot, type SetupControls } from "@/lib/
 const card = "min-w-0 rounded-card border border-ridge bg-night/50 p-4 sm:p-5";
 const action = "min-h-11 rounded-full border border-ridge px-4 text-sm font-semibold text-ink hover:border-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200";
 
-export function ScenarioComparison({ current, baseline, onPin, onApply }: {
+export function ScenarioComparison({ current, baseline, onPin, onApply, onReview }: {
   current: EstimateSnapshot;
   baseline: EstimateSnapshot | null;
+  onReview?: () => void;
   onPin: (value: EstimateSnapshot | null) => void;
   onApply: (setup: SetupControls) => void;
 }) {
@@ -44,19 +45,29 @@ export function ScenarioComparison({ current, baseline, onPin, onApply }: {
         {comparison.canSwap && <p className="mt-1 text-sm leading-6 text-ink-muted">Swap to use the pinned setup in the roof model and report form. Your current setup becomes the baseline, so you can switch back. Nothing is submitted.</p>}
         <table className="mt-3 w-full table-fixed border-collapse text-left text-xs leading-5 text-ink sm:text-sm">
           <caption className="sr-only">Pinned baseline and current estimate for this roof</caption>
-          <thead className="text-ink-muted"><tr>
-            {["Measure", "Baseline", "Current"].map(label => <th key={label} scope="col" className="px-1.5 py-2">{label}</th>)}
+          <thead className="text-ink-muted"><tr role="row" className="max-sm:grid max-sm:grid-cols-2">
+            <th scope="col" className="px-1.5 py-2 max-sm:sr-only">Measure</th>
+            <th scope="col" className="px-1.5 py-2">Baseline</th>
+            <th scope="col" className="px-1.5 py-2 text-sky-100">Current</th>
           </tr></thead>
           <tbody>{comparison.rows.map(({ label, baseline: pinned, current: active }) => (
-            <tr key={label} className="border-t border-ridge">
-              <th scope="row" className="break-words px-1.5 py-2 align-top font-medium">{label}</th>
-              <td className="break-words px-1.5 py-2 align-top text-ink-muted">{pinned}</td>
-              <td className="break-words px-1.5 py-2 align-top">
+            <tr key={label} role="row" className="border-t border-ridge max-sm:grid max-sm:grid-cols-2">
+              <th scope="row" className="break-words px-1.5 py-2 align-top font-medium max-sm:col-span-2 max-sm:pb-0 max-sm:font-semibold">{label}</th>
+              <td className="min-w-0 break-words px-1.5 py-2 align-top text-ink-muted max-sm:pt-1">{pinned}</td>
+              <td className="min-w-0 break-words px-1.5 py-2 align-top text-sky-100 max-sm:pt-1">
                 {active !== pinned ? <strong>{active}</strong> : active}
               </td>
             </tr>
           ))}</tbody>
         </table>
+        {comparison?.canSwap && onReview && (
+          <div className="mt-4 border-t border-ridge pt-4">
+            <p className="mb-2 text-sm leading-6 text-ink-dim">
+              The report will use your current {current.panelCount}-panel setup, not the baseline. You can review it before sending.
+            </p>
+            <button type="button" onClick={onReview} className={action}>Review current setup for report</button>
+          </div>
+        )}
         <a href={"data:text/plain;charset=utf-8," + encodeURIComponent(comparison.text)}
           download="SolarTelligence-setup-comparison.txt" className={`mt-3 inline-flex items-center ${action}`}>Download setup comparison (.txt)</a>
         <p className="mt-1 text-xs leading-5 text-ink-dim">Includes both bills, equipment choices and estimates. No address, contact information or private report link.</p>

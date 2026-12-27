@@ -58,10 +58,12 @@ test("the lease view subtracts the quoted lease price", async ({ page }) => {
   await reportTab(page, "Financing").click();
   await page.getByRole("button", { name: "lease" }).click();
   await expect(page.getByText("Monthly bill savings", { exact: true })).toHaveCount(0);
-  const before = money(await page.getByText("Bill savings before the lease payment").locator("..").innerText());
+  const comparison = page.getByRole("region", { name: "Check your provider quote" });
+  const before = money(await comparison.getByText("Bill savings before payment").locator("../dd").innerText());
   await page.getByLabel("Monthly price from your lease or PPA quote").fill("150");
-  const keep = page.getByText("What you keep each month").locator("..");
-  await expect.poll(async () => money(await keep.innerText())).toBe(before - 150);
+  const effect = comparison.getByText("Year-one effect").locator("../dd");
+  await expect(effect).toContainText(before < 150 ? "more/mo" : "less/mo");
+  expect(money(await effect.innerText())).toBeCloseTo(Math.abs(before - 150), 2);
 });
 
 test("the estimate explains how it was calculated, including the imagery date", async ({ page }) => {
@@ -76,7 +78,7 @@ test("the estimate explains how it was calculated, including the imagery date", 
   await reportTab(page, "Savings").click();
   const box = page.getByRole("region", { name: "How this estimate was calculated" });
   await expect(box).toBeVisible();
-  for (const text of [/kWh per year/, /\$0\.155 per kWh/, /\$0\.0555 per kWh/, /\$14 a month/, /40%/, /per watt/, /September 2023/]) {
+  for (const text of [/kWh per year/, /85% of panel output/, /\$0\.155 per kWh/, /\$0\.05554 per kWh/, /\$14 a month/, /40%/, /\$2\.22 per watt/, /September 2023/]) {
     await expect(box).toContainText(text);
   }
 });

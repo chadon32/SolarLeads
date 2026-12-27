@@ -40,14 +40,15 @@ test("a ten-panel report does not borrow the twenty-panel configuration energy",
   const snapshot = rebuildTrustedSolarReportSnapshot(buildSolarReportSnapshot({
     address: TEST_ADDRESS, analysis: roof, activePanelCount: 10, monthlyBill: 200,
   }), { monthlyBill: 200, panelWatts: 400 });
-  assert.equal(snapshot.metrics.annualKwh, 6800);
-  assert.equal(snapshot.metrics.annualSavings, estimateAnnualSolarSavings({ annualKwh: 6800, monthlyBill: 200 }));
+  assert.equal(getSelectedPanelEnergy(roof, 10), 6800);
+  assert.equal(snapshot.metrics.annualKwh, 5780);
+  assert.equal(snapshot.metrics.annualSavings, estimateAnnualSolarSavings({ annualKwh: 5780, monthlyBill: 200 }));
 });
 
 test("intermediate panel counts grow production instead of plateauing at sparse configs", () => {
   const sparse = { ...roof, solarPanelConfigs: [{ panelsCount: 10, yearlyEnergyDcKwh: 6800 }, { panelsCount: 20, yearlyEnergyDcKwh: 13600 }] };
   for (const count of [10, 11, 15, 19]) {
-    assert.equal(getPanelFit(getPanelById(), { roofData: sparse, selectedPanelCount: count }).annualKwh, count * 680);
+    assert.equal(getPanelFit(getPanelById(), { roofData: sparse, selectedPanelCount: count }).annualKwh, count * 578);
     assert.equal(getSelectedPanelEnergy({ ...sparse, solarPanels: [] }, count), count * 680);
   }
   for (const count of [0, 5, 20, 25]) {
@@ -63,7 +64,7 @@ test("3D cohort and selected module production agree on a mixed-plane roof", () 
   const dimensions = getPanelDimensionsMeters(panel);
   const displayed = selectCohesiveSolarPanels({ panels: mixed.solarPanels, targetCount: 10, panelWidthMeters: dimensions.widthMeters, panelHeightMeters: dimensions.heightMeters });
   assert.equal(getPanelFit(panel, { roofData: mixed, selectedPanelCount: 10 }).annualKwh,
-    Math.round(displayed.reduce((sum, item) => sum + item.yearlyEnergyDcKwh, 0) * panel.watts / roof.panelCapacityWatts));
+    Math.round(displayed.reduce((sum, item) => sum + item.yearlyEnergyDcKwh, 0) * panel.watts / roof.panelCapacityWatts * 0.85));
 });
 
 test("zero-output panels do not silently turn into positive fallback production", () => {

@@ -1,6 +1,3 @@
-export const AC_OUTPUT_FACTOR = 0.85;
-export const AC_OUTPUT_SOURCE = "https://developers.google.com/maps/documentation/solar/calculate-costs-us";
-
 export function readAnnualUsage(raw: string) {
   const text = raw.trim();
   if (!text) return { kind: "empty" } as const;
@@ -9,10 +6,9 @@ export function readAnnualUsage(raw: string) {
   return kwh >= 1 && kwh <= 1_000_000 ? { kind: "valid", kwh } as const : { kind: "invalid" } as const;
 }
 
-export function annualEnergyMatch(dcKwh: number, usageKwh: number) {
-  if (!Number.isFinite(dcKwh) || dcKwh <= 0 || !Number.isSafeInteger(usageKwh) || usageKwh < 1 || usageKwh > 1_000_000) return null;
-  const acKwh = Math.round(dcKwh * AC_OUTPUT_FACTOR);
-  if (!Number.isSafeInteger(acKwh)) return null;
+/** The layout already accounts for DC-to-AC losses. Do not apply them again. */
+export function annualEnergyMatch(acKwh: number, usageKwh: number) {
+  if (!Number.isSafeInteger(acKwh) || acKwh <= 0 || !Number.isSafeInteger(usageKwh) || usageKwh < 1 || usageKwh > 1_000_000) return null;
   return { acKwh, gapKwh: acKwh - usageKwh, percent: acKwh / usageKwh * 100 };
 }
 

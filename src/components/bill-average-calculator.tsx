@@ -8,6 +8,36 @@ const BillHistoryImport = dynamic(() => import("./bill-history-import"), {
 });
 const money = (value: number) => "$" + value.toLocaleString("en-US");
 
+export function ExactBillEditor({ currentBill, onApply }: Props) {
+  const id = useId();
+  const [draft, setDraft] = useState<{ original: number; value: string } | null>(null);
+  const raw = draft?.original === currentBill ? draft.value : String(currentBill);
+  const amount = Number(raw.trim().replaceAll(",", ""));
+  const valid = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw.trim()) && amount >= 1 && amount <= MAX_MONTHLY_BILL;
+  return (
+    <form className="mt-3" onSubmit={(event) => {
+      event.preventDefault();
+      if (!valid) return;
+      setDraft(null);
+      onApply(amount);
+    }}>
+      <label htmlFor={id} className="field-label">Exact monthly bill ($)</label>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <input id={id} value={raw} type="text" inputMode="numeric" autoComplete="off"
+          className="field-input min-w-0 flex-1 basis-24 tabular-nums"
+          onChange={(event) => setDraft({ original: currentBill, value: event.target.value })}
+          aria-invalid={!valid} aria-describedby={id + "-feedback"} />
+        <button className="btn btn-primary px-4" type="submit" disabled={!valid || amount === currentBill}>Update bill</button>
+      </div>
+      <p className="mt-1 text-sm leading-5 text-ink-muted" aria-live="polite" id={id + "-feedback"}>
+        {!valid ? <span className="text-rose-200">Enter a whole dollar amount from $1 to {money(MAX_MONTHLY_BILL)}.</span>
+          : amount !== currentBill ? `Select Update bill to replace ${money(currentBill)} in your estimate and report.`
+          : `Based on a ${money(currentBill)} average bill. Your panel count stays the same when you edit it.`}
+      </p>
+    </form>
+  );
+}
+
 export function BillAverageCalculator({ currentBill, onApply }: Props) {
   const id = useId();
   const toggle = useRef<HTMLButtonElement>(null);

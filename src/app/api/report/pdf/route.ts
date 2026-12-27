@@ -38,6 +38,7 @@ import {
 } from "@/lib/lead-scoring";
 import { verifyDashboardRequest } from "@/lib/dashboard-auth";
 import { formatName } from "@/lib/name-format";
+import { getRoofOutput, type OutputGroup } from "@/lib/roof-output";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import {
   buildReportViewerPath,
@@ -62,15 +63,13 @@ import {
   type SolarReportSnapshot,
 } from "@/lib/report-snapshot";
 import { buildReportRoofIllustration } from "@/lib/report-roof-illustration";
+import { buildSavedReportSummary, savedEstimateDetails } from "@/lib/report-summary";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
-  calculateFederalResidentialSolarCredit,
   calculateTwentyYearSolarCosts,
-  getFederalResidentialSolarCreditRate,
 } from "@/lib/financial-model";
 import {
   calculateEnergyOffsetPct,
-  INSTALLED_COST_PER_WATT,
   STANDARD_PANEL_WATTS,
 } from "@/lib/solar-metrics";
 
@@ -111,6 +110,7 @@ type ReportLead = {
   selected_panel_watts?: number | null;
   system_cost_before_incentives?: number | null;
   net_system_cost?: number | null;
+  roi_years?: number | null;
   energy_offset_pct?: number | null;
   lead_score?: number | null;
   lead_score_label?: string | null;
@@ -158,8 +158,7 @@ type ProposalData = {
   energyOffsetPct?: number;
   annualImpactLbs?: number;
   roiYears?: number;
-  grossPaybackYears?: number;
-  netPaybackYears?: number;
+  cashPaybackYears?: number;
   leadScore: number;
   leadScoreLabel: LeadScoreLabel;
   quoteRequested: boolean;
@@ -173,7 +172,7 @@ type ProposalData = {
   usableRoofPct?: number;
   roofPitchDeg?: number;
   sunlightHours?: number;
-  suitabilityScore: number;
+  suitabilityScore?: number;
   suitabilityLabel: string;
   installedCost?: number;
   costWithoutSolar20Yr?: number;
@@ -289,16 +288,21 @@ export async function GET(request: Request) {
 
     let leadResult = (await supabase
       .from("leads")
-      .select(scoredLeadSelect)
+      .select(`${scoredLeadSelect}, roi_years`)
       .eq("id", leadId)
-      .single()) as unknown as LeadQueryResult;
+      .maybeSingle()) as unknown as LeadQueryResult;
+
+    if (leadResult.error?.message.includes("roi_years") && shouldRetryLegacySelect(leadResult.error.message)) {
+      leadResult = (await supabase.from("leads").select(scoredLeadSelect)
+        .eq("id", leadId).maybeSingle()) as unknown as LeadQueryResult;
+    }
 
     if (leadResult.error && shouldRetryLegacySelect(leadResult.error.message)) {
       leadResult = (await supabase
         .from("leads")
         .select(extendedLeadSelect)
         .eq("id", leadId)
-        .single()) as unknown as LeadQueryResult;
+        .maybeSingle()) as unknown as LeadQueryResult;
     }
 
     if (leadResult.error && shouldRetryLegacySelect(leadResult.error.message)) {
@@ -306,12 +310,15 @@ export async function GET(request: Request) {
         .from("leads")
         .select(baseLeadSelect)
         .eq("id", leadId)
-        .single()) as unknown as LeadQueryResult;
+        .maybeSingle()) as unknown as LeadQueryResult;
     }
 
     const { data: lead, error } = leadResult;
 
-    if (error || !lead) {
+    if (error) {
+      return NextResponse.json({ message: "Your report is temporarily unavailable. Please try again." }, { status: 503 });
+    }
+    if (!lead) {
       return NextResponse.json(
         { message: "Report not found." },
         { status: 404 }
@@ -456,7 +463,7 @@ function buildProposalData(
 ): ProposalData {
   const snapshotMetrics = reportSnapshot?.metrics ?? null;
   const snapshotAnalysis = reportSnapshot?.roofAnalysis ?? null;
-  const monthlyBill = nonNegativeNumber(lead.monthly_bill ?? reportSnapshot?.monthlyBill);
+  const monthlyBill = nonNegativeNumber(reportSnapshot?.monthlyBill ?? lead.monthly_bill);
   const annualSavings = nonNegativeNumber(
     snapshotMetrics?.annualSavings ??
       lead.annual_savings ??
@@ -500,30 +507,23 @@ function buildProposalData(
       : undefined);
   // kWh / kW is specific yield, not the saved Solar API sunlight-hours metric.
   const sunlightHours = nonNegativeNumber(snapshotAnalysis?.annualSunlightHours);
-  const installedCost = positiveNumber(lead.system_cost_before_incentives) ?? (systemKw
-    ? systemKw * 1000 * INSTALLED_COST_PER_WATT
-    : panelCount
-      ? panelCount * STANDARD_PANEL_WATTS * INSTALLED_COST_PER_WATT
+  const basis = reportSnapshot?.estimateBasis;
+  const moduleWatts = positiveNumber(lead.selected_panel_watts);
+  const installedCost = positiveNumber(lead.system_cost_before_incentives) ??
+    (basis && panelCount && moduleWatts
+      ? Math.round(panelCount * moduleWatts * basis.installedCostPerWatt) + basis.batteryCost
       : undefined);
-  const netSystemCost = positiveNumber(lead.net_system_cost) ??
-    (installedCost
-      ? installedCost - calculateFederalResidentialSolarCredit(installedCost)
-      : undefined);
-  const grossPaybackYears =
-    annualSavings && installedCost
-      ? Number((installedCost / annualSavings).toFixed(1))
-      : undefined;
-  const netPaybackYears =
-    annualSavings && netSystemCost
-      ? Number((netSystemCost / annualSavings).toFixed(1))
-      : undefined;
-  const roiYears = netPaybackYears;
+  const netSystemCost = positiveNumber(lead.net_system_cost) ?? installedCost;
+  const cashPaybackYears = annualSavings && netSystemCost
+    ? Number((netSystemCost / annualSavings).toFixed(1)) : undefined;
+  const roiYears = buildSavedReportSummary(lead, reportSnapshot).roiYears ?? cashPaybackYears;
   const twentyYearCosts =
     monthlyBill && annualSavings !== undefined && netSystemCost !== undefined
       ? calculateTwentyYearSolarCosts({
           annualSavings,
           monthlyBill,
           totalSolarPayments: netSystemCost,
+          utilityEscalationRate: basis?.utilityEscalation,
         })
       : null;
   const twentyYearSavings =
@@ -542,13 +542,16 @@ function buildProposalData(
     (annualKwh !== undefined && monthlyBill
       ? calculateEnergyOffsetPct(annualKwh, monthlyBill)
       : undefined);
-  const suitabilityScore = calculateSolarReadinessScore({
+  const computedScore = calculateSolarReadinessScore({
     annualSunlightHours: sunlightHours ?? 0,
     coveragePct: energyOffsetPct ?? 0,
     panelCount: panelCount ?? 0,
     usablePctRoof: usableRoofPct ?? 0,
   });
-  const confidence = getPdfConfidenceLabel(suitabilityScore);
+  const storedScore = nonNegativeNumber(lead.solar_suitability_score);
+  const suitabilityScore = reportSnapshot ? computedScore
+    : storedScore !== undefined && storedScore <= 100 ? Math.round(storedScore) : undefined;
+  const confidence = getPdfConfidenceLabel(suitabilityScore ?? 0);
   const calculatedLeadScore = calculateLeadScore({
     annualSavings,
     email: lead.email,
@@ -579,13 +582,14 @@ function buildProposalData(
   const advisor = buildSolarAdvisorProfile({
     annualSavings: annualSavings ?? 0,
     annualSunlightHours: sunlightHours ?? 0,
+    sunlightHoursEstimated: snapshotAnalysis?.sunlightHoursEstimated,
     coveragePct: energyOffsetPct ?? 0,
     grossRoofAreaM2: positiveNumber(lead.roof_area_m2),
     monthlyBill,
     panelCount: panelCount ?? 0,
     paybackYears: roiYears,
     roofSegments: snapshotAnalysis?.roofSegments ?? [],
-    suitabilityScore,
+    suitabilityScore: suitabilityScore ?? 0,
     systemKw: systemKw ?? 0,
     usablePctRoof: usableRoofPct ?? 0,
     usableRoofAreaM2: positiveNumber(lead.usable_area_m2) ?? 0,
@@ -616,7 +620,7 @@ function buildProposalData(
 
   return {
     id: lead.id,
-    name: formatName(lead.name) || "Homeowner",
+    name: sanitizePdfText(formatName(lead.name)) || "Homeowner",
     address: lead.address || "Address unavailable",
     email: lead.email || "Email unavailable",
     phone: lead.phone || "Phone unavailable",
@@ -640,10 +644,7 @@ function buildProposalData(
     energyOffsetPct,
     annualImpactLbs,
     roiYears: roiYears && roiYears > 0 ? roiYears : undefined,
-    grossPaybackYears:
-      grossPaybackYears && grossPaybackYears > 0 ? grossPaybackYears : undefined,
-    netPaybackYears:
-      netPaybackYears && netPaybackYears > 0 ? netPaybackYears : undefined,
+    cashPaybackYears,
     leadScore,
     leadScoreLabel: normalizeLeadScoreLabel(lead.lead_score_label, leadScore),
     quoteRequested: Boolean(lead.quote_requested),
@@ -658,7 +659,8 @@ function buildProposalData(
     roofPitchDeg: nonNegativeNumber(snapshotMetrics?.avgPitchDeg ?? lead.roof_pitch_deg),
     sunlightHours,
     suitabilityScore,
-    suitabilityLabel: getSolarReadinessLabel(suitabilityScore),
+    suitabilityLabel: suitabilityScore === undefined ? "New analysis needed"
+      : reportSnapshot ? getSolarReadinessLabel(suitabilityScore) : "Saved score only",
     installedCost,
     costWithoutSolar20Yr,
     costWithSolar20Yr,
@@ -676,90 +678,62 @@ function drawExecutiveSummary(
   colors: PdfColors
 ) {
   drawPageShell(page, "EXECUTIVE SUMMARY", proposal, fonts, colors);
+  const details = savedEstimateDetails(proposal.reportSnapshot);
+  const scored = proposal.suitabilityScore !== undefined;
 
-  page.drawText("Your Solar Readiness Report", {
-    x: 42,
-    y: 700,
-    size: 29,
-    font: fonts.bold,
-    color: colors.text,
+  page.drawText("Your solar estimate", { x: 42, y: 699, size: 32, font: fonts.bold, color: colors.text });
+  page.drawText("ANALYSIS SAVED", { x: 426, y: 717, size: 8, font: fonts.bold, color: colors.muted });
+  drawFittedTextBlock(page, proposal.generatedDate, 426, 700, 144, 1, fonts.bold, 11, 8, 12, colors.text);
+
+  page.drawLine({ start: { x: 42, y: 682 }, end: { x: 570, y: 682 }, thickness: 0.7, color: colors.line });
+  const nameLines = drawFittedTextBlock(page, "For " + proposal.name, 42, 662, 360, 2, fonts.bold, 14, 10, 15, colors.text);
+  drawFittedTextBlock(page, proposal.address, 42, 660 - nameLines * 15, 360, 2, fonts.regular, 11, 9, 13, colors.muted);
+  page.drawText(proposal.reportSnapshot ? "PRELIMINARY READINESS" : "SAVED READINESS", {
+    x: 426, y: 664, size: 8, font: fonts.bold, color: colors.muted,
   });
-  page.drawText(APP_REPORT_NAME, {
-    x: 42,
-    y: 678,
-    size: 9.5,
-    font: fonts.bold,
-    color: colors.cyan,
+  page.drawText(scored ? `${proposal.suitabilityScore}/100` : "Unavailable", {
+    x: 426, y: 639, size: scored ? 22 : 16, font: fonts.bold, color: scored ? colors.cyan : colors.muted,
   });
-  page.drawText("Satellite-based roof analysis, savings estimate, and readiness summary", {
-    x: 42,
-    y: 661,
-    size: 11,
-    font: fonts.regular,
-    color: colors.muted,
+  drawFittedTextBlock(page, proposal.suitabilityLabel, 426, 625, 144, 1, fonts.regular, 9, 8, 11, colors.muted);
+
+  drawRoofVisual(page, 42, 280, 528, 330, proposal, assets.roofImage, assets.roofImageViewport, fonts, colors, {
+    cover: true, visualization: "panels",
   });
 
-  drawCard(page, 42, 514, 528, 130, colors);
-  page.drawText("PREPARED FOR", { x: 58, y: 625, size: 7.8, font: fonts.bold, color: colors.cyan });
-  const nameLines = drawFittedTextBlock(page, proposal.name, 58, 605, 318, 2, fonts.bold, 16, 11, 18, colors.text);
-  drawFittedTextBlock(page, proposal.address, 58, 605 - nameLines * 18 - 9, 318, 4, fonts.regular, 10.2, 8.5, 12, colors.muted);
-  page.drawLine({ start: { x: 392, y: 532 }, end: { x: 392, y: 628 }, thickness: 0.6, color: colors.line });
-  page.drawText("ANALYSIS SAVED", { x: 408, y: 625, size: 7.8, font: fonts.bold, color: colors.muted });
-  drawFittedTextBlock(page, proposal.generatedDate, 408, 607, 144, 1, fonts.bold, 10.5, 8, 12, colors.text);
-  page.drawText("PRELIMINARY READINESS", { x: 408, y: 579, size: 7, font: fonts.bold, color: colors.muted });
-  page.drawText(`${proposal.suitabilityScore}/100`, { x: 408, y: 551, size: 25, font: fonts.bold, color: colors.cyan });
-  drawFittedTextBlock(page, proposal.suitabilityLabel, 408, 533, 144, 1, fonts.bold, 9, 8, 11, colors.green);
-
-  drawRoofVisual(page, 42, 255, 528, 245, proposal, assets.roofImage, assets.roofImageViewport, fonts, colors, {
-    compact: false,
-    visualization: "panels",
-  });
-  drawRoofVisualCaption(page, 42, 243, 528, proposal, fonts, colors, "panels");
-
-  const primaryMetrics = [
-    {
-      label: "Annual savings",
-      value: formatMoneyMaybe(proposal.annualSavings),
-      source: "Modeled" as SourceLabel,
-      accent: colors.gold,
-    },
-    {
-      label: "System size",
-      value: formatKwMaybe(proposal.systemKw),
-      source: proposal.systemKwSource,
-      accent: colors.cyan,
-    },
-    {
-      label: "Estimated energy offset",
-      value: formatPctMaybe(proposal.energyOffsetPct),
-      source: "User-adjusted" as SourceLabel,
-      accent: colors.green,
-    },
+  const net = proposal.twentyYearSavings;
+  const highlights = [
+    details
+      ? { label: "EST. MONTHLY BILL", value: formatMoneyMaybe(details.bill) + " to " + formatMoneyMaybe(details.remaining),
+          note: "Before system payments" }
+      : { label: "SYSTEM SIZE", value: formatKwMaybe(proposal.systemKw), note: proposal.systemKw === undefined ? "Confirm system size" : "Saved estimate" },
+    { label: "BILL SAVINGS / YEAR", value: formatMoneyMaybe(proposal.annualSavings),
+      note: proposal.monthlySavings !== undefined ? formatMoneyMaybe(proposal.monthlySavings) + " per month on average" : "Estimated first year" },
+    details && net !== undefined
+      ? { label: net < 0 ? "20-YEAR NET LOSS" : "20-YEAR NET SAVINGS",
+          value: formatMoneyMaybe(Math.abs(net)), note: "Cash purchase, see page 7" }
+      : { label: "ENERGY OFFSET", value: formatPctMaybe(proposal.energyOffsetPct), note: "Share of annual usage" },
   ];
-  primaryMetrics.forEach((metric, index) => {
-    drawMetricCard(page, 42 + index * 182, 127, 164, 82, metric.label, metric.value, metric.source, metric.accent, fonts, colors);
+  highlights.forEach(({ label, value, note }, index) => {
+    const x = 42 + index * 180;
+    const accent = index === 0 ? colors.cyan : index === 1 ? colors.gold :
+      details && net !== undefined && net < 0 ? colors.orange : colors.green;
+    page.drawRectangle({ x, y: 257, width: 168, height: 2, color: accent });
+    page.drawText(label, { x, y: 237, size: 8.5, font: fonts.bold, color: colors.muted });
+    drawFittedTextBlock(page, value, x, 208, 167, 1, fonts.bold, 22, 10, 24, colors.text);
+    drawFittedTextBlock(page, note, x, 190, 167, 2, fonts.regular, 9, 8, 11, colors.muted);
   });
-  drawCard(page, 42, 62, 528, 53, colors);
-  page.drawText("How to read this report", {
-    x: 60,
-    y: 98,
-    size: 10,
-    font: fonts.bold,
-    color: colors.text,
+
+  drawCard(page, 42, 68, 528, 95, colors);
+  page.drawText(details ? "Before you compare quotes" : "Before you decide", {
+    x: 57, y: 140, size: 12, font: fonts.bold, color: colors.cyan,
   });
-  drawTextBlock(
-    page,
-    proposal.utilityBillUploaded
-      ? "Saved roof data, modeled savings and your submitted bill support this preliminary estimate. Final design, pricing, incentives and savings require installer verification."
-      : "Saved roof data and modeled savings support this preliminary estimate. Final design, pricing, incentives and savings require installer verification.",
-    60,
-    82,
-    490,
-    fonts.regular,
-    8.2,
-    10.4,
-    colors.muted
-  );
+  const check = details?.quoteCheck ?? (proposal.reportSnapshot
+    ? "Compare the saved system size and annual production with each written proposal. Ask which equipment, permits and roof work are included."
+    : "Ask for an itemized cash price and expected first-year output in kWh. Compare the same system size, equipment and scope of work.");
+  drawFittedTextBlock(page, check, 57, 121, 496, 3, fonts.regular, 10, 9, 12, colors.text);
+  drawFittedTextBlock(page,
+    "Preliminary only. Confirm the layout, utility rates, installation costs and incentives with an installer.",
+    57, 82, 496, 1, fonts.regular, 8.5, 7, 10, colors.muted);
 }
 
 async function markPdfDownloaded(
@@ -862,7 +836,9 @@ function drawSolarReadinessPage(
   });
   drawTextBlock(
     page,
-    "Use this preliminary readiness score as a starting point, not a guarantee of suitability. Review the saved roof fit, sunlight, system size and estimated bill offset together with an installer.",
+    proposal.suitabilityScore === undefined
+      ? "This report has no saved readiness score. Run a new roof analysis to review sunlight, panel fit and estimated bill offset before you compare proposals."
+      : "Use this preliminary readiness score as a starting point, not a guarantee of suitability. Review the saved roof fit, sunlight, system size and estimated bill offset together with an installer.",
     42,
     674,
     492,
@@ -873,17 +849,17 @@ function drawSolarReadinessPage(
   );
 
   drawCard(page, 42, 466, 220, 150, colors, colors.cyan);
-  page.drawText("Solar Readiness Score", {
+  page.drawText(proposal.reportSnapshot ? "Solar Readiness Score" : "Saved readiness", {
     x: 62,
     y: 584,
     size: 12,
     font: fonts.bold,
     color: colors.text,
   });
-  page.drawText(`${proposal.suitabilityScore}/100`, {
+  page.drawText(proposal.suitabilityScore === undefined ? "Unavailable" : `${proposal.suitabilityScore}/100`, {
     x: 62,
     y: 532,
-    size: 42,
+    size: proposal.suitabilityScore === undefined ? 26 : 42,
     font: fonts.bold,
     color: colors.cyan,
   });
@@ -892,12 +868,12 @@ function drawSolarReadinessPage(
     y: 506,
     size: 12,
     font: fonts.bold,
-    color: colors.green,
+    color: proposal.reportSnapshot ? colors.green : colors.muted,
   });
-  drawSourceBadge(page, 62, 480, "Modeled", fonts, colors);
+  if (proposal.reportSnapshot) drawSourceBadge(page, 62, 480, "Modeled", fonts, colors);
 
   drawCard(page, 286, 466, 284, 150, colors);
-  page.drawText("What drives the score", {
+  page.drawText(proposal.reportSnapshot ? "What drives the score" : "Available details", {
     x: 306,
     y: 584,
     size: 12,
@@ -1047,6 +1023,42 @@ function drawPanelLayoutPage(
   );
 }
 
+function drawRoofOutput(page: PDFPage, groups: OutputGroup[], fonts: PdfFonts, colors: PdfColors) {
+  const total = groups.reduce((sum, group) => sum + group.annualKwh, 0);
+  const count = groups.reduce((sum, group) => sum + group.panels, 0);
+  drawCard(page, 42, 310, 528, 308, colors);
+  page.drawText("Output by roof direction", { x: 62, y: 586, font: fonts.bold, size: 16, color: colors.text });
+  page.drawText(`${formatNumber(total)} kWh  /  ${count} ${count === 1 ? "panel" : "panels"}`,
+    { x: 396, y: 586, font: fonts.bold, size: 11, color: colors.cyan });
+  const columns = ["ROOF SIDE", "PANELS", "SHARE OF OUTPUT", "YEAR 1", "PER PANEL"];
+  const left = [62, 143, 202, 386, 476];
+  columns.forEach((label, i) => page.drawText(label, { x: left[i], y: 553, font: fonts.bold, size: 8, color: colors.muted }));
+  const gap = Math.min(69, (groups.length < 5 ? 157 : 209) / groups.length);
+  groups.forEach((group, index) => {
+    const y = 538 - gap * (index + 0.55);
+    const values = [group.label, String(group.panels), `${group.percent || "<1"}%`,
+      `${formatNumber(group.annualKwh)} kWh`, `${formatNumber(Math.round(group.annualKwh / group.panels))} kWh`];
+    values.forEach((text, i) => page.drawText(text, {
+      x: i === 2 ? 335 : left[i], y, font: i === 1 || i === 4 ? fonts.regular : fonts.bold,
+      size: 10, color: i === 2 ? colors.cyan : colors.text,
+    }));
+    page.drawRectangle({ x: left[2], y, width: 121, height: 8, color: colors.line });
+    page.drawRectangle({ x: left[2], y, width: 121 * group.annualKwh / total, height: 8, color: colors.cyan });
+  });
+  if (groups.length < 5) {
+    const best = groups.reduce((a, b) => a.annualKwh / a.panels >= b.annualKwh / b.panels ? a : b);
+    const spread = Math.round(best.annualKwh / best.panels) - Math.min(...groups.map(g => Math.round(g.annualKwh / g.panels)));
+    const detail = groups.length === 1
+      ? "All selected panels are in one direction group. Ask your installer to verify seasonal shade at each location."
+      : spread > 0
+        ? `The ${best.label.toLowerCase()} group has the highest estimated output per panel. Ask how seasonal shade or roof obstructions might affect the proposed layout.`
+        : "Per-panel estimates are similar across these groups. Differences in total production mainly reflect the number of panels on each side.";
+    drawTextBlock(page, detail, 62, 349, 478, fonts.regular, 9, 12, colors.muted);
+  }
+  drawTextBlock(page, "Each share reflects the predicted yield of selected panel positions. Totals are estimated usable electricity, not a measured heat map.",
+    42, 294, 528, fonts.regular, 8.5, 10, colors.muted);
+}
+
 function drawSunlightAnalysisPage(
   page: PDFPage,
   proposal: ProposalData,
@@ -1055,6 +1067,10 @@ function drawSunlightAnalysisPage(
   colors: PdfColors
 ) {
   drawPageShell(page, "SUNLIGHT ANALYSIS", proposal, fonts, colors);
+  const snapshot = proposal.reportSnapshot;
+  const groups = snapshot?.estimateBasis && snapshot.renderedPanelCount === snapshot.panelCount
+    ? getRoofOutput(snapshot.roofAnalysis, snapshot.panelCount, proposal.annualKwh ?? 0) : [];
+  const assumedHours = snapshot?.roofAnalysis.sunlightHoursEstimated;
 
   page.drawText("Sunlight Analysis", {
     x: 42,
@@ -1065,7 +1081,9 @@ function drawSunlightAnalysisPage(
   });
   drawTextBlock(
     page,
-    "Review the saved sunlight estimate alongside the roof context. This PDF does not include a measured sunlight heat map. Roof direction, pitch, nearby trees and seasonal shade still require installer review.",
+    groups.length
+      ? "Compare the estimated electricity from each side of your roof. More panels can mean higher total output even when each one receives less sun. Use the last column to compare similar panel positions."
+      : "This report has no complete breakdown by roof direction. Roof pitch and seasonal shade still require installer review. The roof illustration is not a measured sunlight heat map.",
     42,
     674,
     492,
@@ -1075,11 +1093,15 @@ function drawSunlightAnalysisPage(
     colors.muted
   );
 
-  drawRoofVisual(page, 42, 308, 528, 284, proposal, assets.roofImage, assets.roofImageViewport, fonts, colors, {
-    showLegend: true,
-    visualization: "sunlight",
-  });
-  drawRoofVisualCaption(page, 42, 284, 528, proposal, fonts, colors, "sunlight");
+  if (groups.length) {
+    drawRoofOutput(page, groups, fonts, colors);
+  } else {
+    drawRoofVisual(page, 42, 308, 528, 284, proposal, assets.roofImage, assets.roofImageViewport, fonts, colors, {
+      showLegend: true,
+      visualization: "sunlight",
+    });
+    drawRoofVisualCaption(page, 42, 284, 528, proposal, fonts, colors, "sunlight");
+  }
 
   drawCard(page, 42, 164, 250, 104, colors);
   page.drawText("Sunlight quality", {
@@ -1098,7 +1120,7 @@ function drawSunlightAnalysisPage(
       ? colors.muted
       : getSunlightPdfColor(proposal.advisor.sunlightQuality.label, colors),
   });
-  drawSourceBadge(page, 60, 182, proposal.advisor.sunlightQuality.source, fonts, colors);
+  drawSourceBadge(page, 60, 182, assumedHours ? "Estimated" : proposal.advisor.sunlightQuality.source, fonts, colors);
 
   drawCard(page, 314, 164, 256, 104, colors);
   page.drawText("Roof exposure", {
@@ -1110,8 +1132,10 @@ function drawSunlightAnalysisPage(
   });
   drawTextBlock(
     page,
-    proposal.sunlightHours
-      ? `${formatNumber(proposal.sunlightHours)} modeled annual sunlight hours are used with the accepted panel layout to estimate production. Exposure depends on roof direction, pitch, shade, and nearby obstructions.`
+    assumedHours
+      ? "Site-specific sunlight hours were not saved. The quality score uses assumed sunlight; verify actual exposure with an installer."
+      : proposal.sunlightHours !== undefined
+      ? `${formatNumber(proposal.sunlightHours)} peak sun hours per year at the sunniest roof point. Individual panels can receive less due to direction, tilt and shade.`
       : "Detailed sunlight hours were not saved. Any recorded estimates are shown separately; run a new analysis to check roof exposure.",
     332,
     214,
@@ -1150,6 +1174,7 @@ function drawSavingsPage(
   colors: PdfColors
 ) {
   drawPageShell(page, "SAVINGS & ENERGY", proposal, fonts, colors);
+  const details = savedEstimateDetails(proposal.reportSnapshot);
 
   page.drawText("Estimated Energy Impact", {
     x: 42,
@@ -1161,7 +1186,9 @@ function drawSavingsPage(
   drawSourceBadge(page, 42, 670, "Modeled", fonts, colors);
   drawTextBlock(
     page,
-    "Savings and energy values are modeled using Arizona electricity assumptions and the available roof estimate. They are not a utility guarantee.",
+    details
+      ? `Estimated electric bill: ${formatMoney(details.bill)} to ${formatMoney(details.remaining)} per month before solar payments. This is a first-year average, not a utility guarantee.`
+      : "Savings and energy values are modeled using the available roof estimate. They are not a utility guarantee.",
     116,
     678,
     414,
@@ -1217,7 +1244,7 @@ function drawSavingsPage(
     132,
     82,
     (proposal.twentyYearSavings ?? 0) < 0 ? "20-year net loss" : "20-year net savings",
-    formatMoneyMaybe(proposal.twentyYearSavings),
+    formatMoneyMaybe(proposal.twentyYearSavings === undefined ? undefined : Math.abs(proposal.twentyYearSavings)),
     "Modeled",
     colors.orange,
     fonts,
@@ -1225,7 +1252,7 @@ function drawSavingsPage(
   );
 
   drawCard(page, 42, 326, 528, 202, colors);
-  page.drawText("With Solar vs Without Solar", {
+  page.drawText("20-year costs with a cash purchase", {
     x: 60,
     y: 500,
     size: 14.5,
@@ -1233,6 +1260,10 @@ function drawSavingsPage(
     color: colors.text,
   });
   drawCostComparison(page, 70, 366, 452, 100, proposal, fonts, colors);
+  if (details) {
+    drawTextBlock(page, `${details.consumption}. Assumes ${details.rates}.`,
+      60, 354, 482, fonts.regular, 9, 11, colors.muted);
+  }
 
   drawCard(page, 42, 186, 252, 110, colors);
   page.drawText("Estimated production", {
@@ -1251,7 +1282,8 @@ function drawSavingsPage(
   });
   drawTextBlock(
     page,
-    "Annual production varies with shading, roof angle, weather, equipment choice, and final design.",
+    details ? `${details.conversion}. Actual production varies with shade and weather.`
+      : "Annual production varies with shading, roof angle, weather, equipment choice, and final design.",
     58,
     218,
     210,
@@ -1324,8 +1356,8 @@ function drawFinancingPage(
     472,
     164,
     "Cash Purchase",
-    "Pay in full and own your system outright. Highest long-term savings, zero interest.",
-    ["Highest ownership control", "No loan interest", "Largest upfront cost"],
+    "Pay up front. Compare the total cash price with the bills you could avoid.",
+    ["You own the system", "No loan interest", "Check service costs"],
     proposal.installedCost ? formatMoney(proposal.installedCost) : "Estimate unavailable",
     fonts,
     colors,
@@ -1339,7 +1371,7 @@ function drawFinancingPage(
     164,
     "Solar Loan",
     "Own your system and pay over time while keeping long-term savings potential.",
-    ["Lower upfront barrier", "May preserve incentives", "Depends on APR and term"],
+    ["Check the down payment", "Ask about dealer fees", "Compare APR and term"],
     "Lender quote required",
     fonts,
     colors,
@@ -1351,15 +1383,15 @@ function drawFinancingPage(
     472,
     164,
     "Lease / PPA",
-    "A lower-maintenance option where a provider owns or operates the system.",
-    ["Low upfront cost", "Simpler ownership", "Lower lifetime upside"],
+    "A provider owns the system. You pay for its use or its energy output.",
+    ["Check annual increases", "Ask about home sales", "Review buyout terms"],
     "Provider quote required",
     fonts,
     colors
   );
 
   drawCard(page, 42, 176, 528, 254, colors);
-  page.drawText("Estimated financing snapshot", {
+  page.drawText("Estimated cash purchase", {
     x: 60,
     y: 392,
     size: 14.5,
@@ -1368,25 +1400,31 @@ function drawFinancingPage(
   });
   drawSourceBadge(page, 420, 388, "Modeled", fonts, colors);
 
-  const federalCreditRate = getFederalResidentialSolarCreditRate();
+  const details = savedEstimateDetails(proposal.reportSnapshot);
+  const separateSavedPayback = proposal.roiYears && proposal.roiYears !== proposal.cashPaybackYears;
   const rows = [
     {
       label: "Up-front cost of installation",
       value: proposal.installedCost ? formatMoney(proposal.installedCost) : "Unavailable",
     },
     { label: "Estimated annual savings", value: formatMoneyMaybe(proposal.annualSavings) },
+    separateSavedPayback
+      ? { label: "Payback recorded on the original estimate", value: `${proposal.roiYears} yrs` }
+      : { label: "Monthly electric bill after solar, before financing",
+          value: proposal.monthlyBill !== undefined && proposal.monthlySavings !== undefined
+            ? formatMoney(Math.max(0, proposal.monthlyBill - proposal.monthlySavings)) : "Unavailable" },
     {
-      label: "Gross payback (before incentives)",
-      value: proposal.grossPaybackYears ? `${proposal.grossPaybackYears} yrs` : "Unavailable",
-    },
-    {
-      label: "Estimated payback after current modeled federal credit",
+      label: "Simple payback at the estimated net cash cost",
       primary: true,
-      value: proposal.netPaybackYears ? `${proposal.netPaybackYears} yrs` : "Unavailable",
+      value: proposal.cashPaybackYears ? `${proposal.cashPaybackYears} yrs` :
+        proposal.annualSavings === 0 && proposal.installedCost ? "No payback" : "Unavailable",
     },
     { label: "Total 20-year cost with solar", value: formatMoneyMaybe(proposal.costWithSolar20Yr) },
     { label: "Total 20-year cost without solar", value: formatMoneyMaybe(proposal.costWithoutSolar20Yr) },
-    { label: (proposal.twentyYearSavings ?? 0) < 0 ? "Total 20-year net loss" : "Total 20-year net savings", value: formatMoneyMaybe(proposal.twentyYearSavings) },
+    {
+      label: (proposal.twentyYearSavings ?? 0) < 0 ? "Total 20-year net loss" : "Total 20-year net savings",
+      value: formatMoneyMaybe(proposal.twentyYearSavings === undefined ? undefined : Math.abs(proposal.twentyYearSavings)),
+    },
   ];
 
   rows.forEach((row, index) => {
@@ -1451,27 +1489,27 @@ function drawFinancingPage(
 
   drawTextBlock(
     page,
-    federalCreditRate > 0
-      ? `The estimate models a ${Math.round(federalCreditRate * 100)}% federal residential credit. Eligibility and timing require tax-professional confirmation.`
-      : "No federal residential clean-energy credit is modeled for new 2026 expenditures under current IRS guidance. Arizona credit eligibility is not deducted from payback and requires tax-professional confirmation.",
+    details
+      ? `Cost basis: ${details.price}. Arizona market reference dated ${details.marketDate}. The utility-only bill grows ${details.escalation} per year in this example. Yearly solar savings stay flat. No loan or lease is assumed.`
+      : "This report uses the saved estimate. If payback figures differ, the simple payback uses the available net cash cost and annual savings. Ask an installer for a current itemized cash price.",
     60,
     156,
     490,
     fonts.regular,
-    7.4,
-    9.6,
+    8.6,
+    10.6,
     colors.muted
   );
 
   drawTextBlock(
     page,
-    "Production degradation, export compensation, dealer or origination fees, and maintenance or replacement reserves are not modeled. Verify utility tariffs, warranties, lender terms, and long-term service costs with the installer.",
+    "Confirm utility rates, export credits and incentive eligibility for your home. This comparison excludes production degradation, financing fees, maintenance, replacement costs and discounting.",
     60,
     119,
     490,
     fonts.regular,
-    7.4,
-    9.6,
+    8.6,
+    10.6,
     colors.muted
   );
 
@@ -1484,9 +1522,10 @@ function drawAiSolarAdvisorPage(
   fonts: PdfFonts,
   colors: PdfColors
 ) {
-  drawPageShell(page, "AI SOLAR ADVISOR", proposal, fonts, colors);
+  drawPageShell(page, "SOLAR ADVISOR", proposal, fonts, colors);
+  const details = savedEstimateDetails(proposal.reportSnapshot);
 
-  page.drawText("AI Solar Advisor", {
+  page.drawText("What the numbers mean", {
     x: 42,
     y: 698,
     size: 27,
@@ -1495,7 +1534,7 @@ function drawAiSolarAdvisorPage(
   });
   drawTextBlock(
     page,
-    "A plain-English interpretation of the roof model, savings estimate, and next decision points. This summary is deterministic and based only on the saved report data.",
+    "Roof suitability and financial return are different questions. Check whether the bill savings cover the price of the system.",
     42,
     674,
     492,
@@ -1548,25 +1587,30 @@ function drawAiSolarAdvisorPage(
   ].forEach((item, index) => drawBullet(page, 60, 392 - index * 28, item, fonts, colors, 7.8, 210));
 
   drawCard(page, 320, 292, 250, 154, colors);
-  page.drawText("Homeowner questions", {
+  page.drawText("Before you sign", {
     x: 338,
     y: 416,
     size: 12,
     font: fonts.bold,
     color: colors.text,
   });
-  proposal.advisor.questions.slice(0, 4).forEach((question, index) => {
-    page.drawText(question.question, {
+  [
+    ["What can change my savings?", "Fixed charges remain. Power sent to the grid may earn less than power you use at home."],
+    ["What should I ask the installer?", "Get a cash price, year-one usable kWh and an estimate based on your actual utility plan."],
+  ].forEach(([question, answer], index) => {
+    const y = 396 - index * 50;
+    page.drawText(question, {
       x: 338,
-      y: 392 - index * 28,
+      y,
       size: 8.4,
       font: fonts.bold,
       color: colors.cyan,
     });
+    drawTextBlock(page, answer, 338, y - 14, 212, fonts.regular, 8.4, 10.5, colors.muted);
   });
 
   drawCard(page, 42, 104, 528, 150, colors);
-  page.drawText("Most important limitation", {
+  page.drawText(details ? "Check a cash quote" : "Most important limitation", {
     x: 60,
     y: 226,
     size: 13,
@@ -1575,7 +1619,11 @@ function drawAiSolarAdvisorPage(
   });
   drawTextBlock(
     page,
-    proposal.advisor.disclaimer,
+    proposal.annualSavings === 0
+      ? "This estimate shows no bill savings. Check your last 12 months of usage, fixed charges and export rate. If your bill is mostly fixed charges, adding panels may not reduce it."
+      : proposal.twentyYearSavings !== undefined && proposal.twentyYearSavings < 0
+        ? `This cash purchase would cost about ${formatMoney(-proposal.twentyYearSavings)} more than utility-only power over 20 years. Compare a smaller layout and an itemized cash quote, then check the utility rate assumptions.`
+        : details?.quoteCheck ?? proposal.advisor.disclaimer,
     60,
     204,
     492,
@@ -1586,7 +1634,11 @@ function drawAiSolarAdvisorPage(
   );
   drawTextBlock(
     page,
-    "Use this report to decide whether the roof and savings look worth a final installer review. It should not be treated as a final engineering plan or a guaranteed utility bill outcome.",
+    details
+      ? ((proposal.twentyYearSavings ?? 0) < 0 || proposal.annualSavings === 0
+        ? details.quoteCheck
+        : "Compare the all-in price for this same layout, including installation, fees and any storage. This simple cash comparison excludes financing, maintenance, replacements, degradation and discounting.")
+      : "Use this report to decide whether the roof and savings look worth a final installer review. It should not be treated as a final engineering plan or a guaranteed utility bill outcome.",
     60,
     158,
     492,
@@ -1829,27 +1881,49 @@ function drawRoofVisual(
   page: PDFPage, x: number, y: number, width: number, height: number,
   proposal: ProposalData, image: PDFImage | null, _imageViewport: RoofImageViewport | null,
   fonts: PdfFonts, colors: PdfColors,
-  options: { compact?: boolean; showLegend?: boolean; visualization?: "roof" | "panels" | "sunlight" } = {}
+  options: { cover?: boolean; compact?: boolean; showLegend?: boolean; visualization?: "roof" | "panels" | "sunlight" } = {}
 ) {
   const mode = options.visualization ?? "roof";
   const model = proposal.roofIllustration;
   const useModel = model.available && (mode === "panels" || !image);
   drawCard(page, x, y, width, height, colors);
-  page.drawText(useModel ? "3D ROOF ILLUSTRATION" : "SATELLITE ROOF CONTEXT", {
+  page.drawText(useModel ? "3D ROOF ILLUSTRATION" : image ? "SATELLITE ROOF CONTEXT" : "SAVED ROOF DATA", {
     x: x + 18, y: y + height - 23, size: 9, font: fonts.bold, color: colors.cyan,
   });
   const detail = useModel
     ? mode === "panels"
-      ? `${model.renderedPanelCount} placements shown / ${proposal.panelCount ?? 0} selected  |  ${formatKwMaybe(proposal.systemKw)}`
+      ? model.renderedPanelCount === proposal.panelCount
+        ? `${model.renderedPanelCount} ${model.renderedPanelCount === 1 ? "panel" : "panels"}  |  ${formatKwMaybe(proposal.systemKw)}`
+        : `${model.renderedPanelCount} placements shown / ${proposal.panelCount ?? 0} selected  |  ${formatKwMaybe(proposal.systemKw)}`
       : "Saved roof planes  |  Approximate height"
-    : "Property context only; not an installation drawing";
-  drawFittedTextBlock(page, detail, x + 18, y + height - 39, width - 36, 1, fonts.regular, 8.5, 7, 10, colors.muted);
-  const frame = { x: x + 18, y: y + 22, width: width - 36, height: height - 76 };
+    : image ? "Property context only; not an installation drawing" : "";
+  const coverModel = options.cover && useModel;
+  if (coverModel) {
+    const size = fonts.bold.widthOfTextAtSize(detail, 11) <= width - 205 ? 11 : 8;
+    page.drawText(detail, { x: x + width - 18 - fonts.bold.widthOfTextAtSize(detail, size),
+      y: y + height - 23, size, font: fonts.bold, color: colors.text });
+  } else if (detail) {
+    drawFittedTextBlock(page, detail, x + 18, y + height - 39, width - 36, 1, fonts.regular, 8.5, 7, 10, colors.muted);
+  }
+  const frame = { x: x + 18, y: y + 22, width: width - 36, height: height - (coverModel ? 55 : 76) };
   if (useModel && model.extents) {
     const extents = model.extents;
     const scale = Math.min(frame.width / extents.width, frame.height / extents.height) * 0.94;
     const offsetX = frame.x + (frame.width - extents.width * scale) / 2;
     const offsetY = frame.y + (frame.height - extents.height * scale) / 2;
+    if (coverModel) {
+      // A light drafting grid behind the vector drawing, never extra site geometry.
+      for (let column = -10; column <= 10; column++) {
+        const guideX = x + width / 2 + column * 24;
+        page.drawLine({ start: { x: guideX, y: frame.y }, end: { x: guideX, y: frame.y + frame.height },
+          color: colors.line, thickness: 0.35, opacity: 0.34 });
+      }
+      for (let row = -5; row <= 5; row++) {
+        const guideY = frame.y + frame.height / 2 + row * 24;
+        page.drawLine({ start: { x: frame.x, y: guideY }, end: { x: frame.x + frame.width, y: guideY },
+          color: colors.line, thickness: 0.35, opacity: 0.34 });
+      }
+    }
     for (const polygon of model.projectedPolygons) {
       if (mode !== "panels" && polygon.kind === "panel") continue;
       const points = polygon.points.map((point) => [
@@ -1866,14 +1940,35 @@ function drawRoofVisual(
         }
       }
     }
-    page.drawText("Roof height is approximate. Not an elevation scan or engineering plan.", {
-      x: x + 18, y: y + 9, size: 7, font: fonts.regular, color: colors.muted,
-    });
+    const caption = coverModel && model.renderedPanelCount !== proposal.panelCount
+      ? "Only saved positions inside usable roof faces are drawn. Approximate height; not an engineering plan."
+      : "Roof height is approximate. Not an elevation scan or engineering plan.";
+    drawFittedTextBlock(page, caption, x + 18, y + 9, width - 36, 1, fonts.regular, coverModel ? 8 : 7, 6.5, 9, colors.muted);
   } else if (image) {
     drawRoofBaseImage(page, image, frame, colors);
+  } else if (options.cover) {
+    page.drawText("Roof visual unavailable", {
+      x: x + 18, y: y + height - 60, size: 20, font: fonts.bold, color: colors.text,
+    });
+    drawFittedTextBlock(page,
+      "The saved data cannot support a roof drawing. This does not mean your roof is unsuitable for solar.",
+      x + 18, y + height - 82, width - 36, 2, fonts.regular, 11, 9, 14, colors.muted);
+    const steps = [
+      ["Check the property", "Run a new analysis and check the roof shown against the address above."],
+      ["Match a recent bill", "Use your average monthly cost or a full year of electricity use, not just one summer bill."],
+      ["Confirm the layout", "Ask an installer to verify the roof dimensions, shade, obstructions and usable panel positions."],
+    ];
+    steps.forEach(([title, body], index) => {
+      const top = y + height - 126 - index * 65;
+      page.drawLine({ start: { x: x + 18, y: top }, end: { x: x + width - 18, y: top },
+        thickness: 0.5, color: colors.line });
+      page.drawText("0" + (index + 1), { x: x + 18, y: top - 23, size: 11, font: fonts.bold, color: colors.cyan });
+      page.drawText(title, { x: x + 50, y: top - 23, size: 12, font: fonts.bold, color: colors.text });
+      drawFittedTextBlock(page, body, x + 50, top - 40, width - 70, 2, fonts.regular, 10, 9, 12, colors.muted);
+    });
   } else {
     drawFittedTextBlock(page, "Roof visual unavailable", x + 24, y + height / 2 + 10, width - 48, 1, fonts.bold, 16, 12, 18, colors.text);
-    drawTextBlock(page, "This saved report has no usable roof geometry or imagery. Your saved estimate remains below; start a new analysis to refresh the roof view.",
+    drawTextBlock(page, "This saved report has no usable roof geometry or imagery. Start a new analysis to refresh the roof view.",
       x + 24, y + height / 2 - 14, width - 48, fonts.regular, 9.5, 13, colors.muted);
   }
 }
@@ -1998,7 +2093,8 @@ function drawRoofSummary(
     font: fonts.regular,
     color: colors.muted,
   });
-  page.drawText(`Suitability ${proposal.suitabilityScore}/100`, {
+  page.drawText(proposal.suitabilityScore === undefined ? "Score unavailable" :
+    `${proposal.reportSnapshot ? "Suitability" : "Saved score"} ${proposal.suitabilityScore}/100`, {
     x,
     y: y - 62,
     size: 8.5,
@@ -2477,11 +2573,10 @@ function drawFittedTextBlock(
 }
 
 function sanitizePdfText(text: string) {
+  // Both built-in Helvetica faces use WinAnsi. Keep supported accents and punctuation.
   return text
-    .replace(/[\u{1F000}-\u{1FAFF}]/gu, "")
-    .replace(/[\u2600-\u27BF]/g, "")
-    .replace(/\uFE0F/g, "")
-    .replace(/[^\x09\x0A\x0D\x20-\x7E]/g, "")
+    .normalize("NFC")
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2013\u2014\u2018-\u201A\u201C-\u201E\u2020-\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
