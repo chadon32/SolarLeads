@@ -22,7 +22,7 @@ test("background page updates do not restart an in-flight address search", async
   const home = new HomeEstimatePage(page);
   await home.open();
   await home.addressInput().fill("1234");
-  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(home.addressSuggestions().first()).toBeVisible();
   expect(requests).toBe(1);
 });
 
@@ -40,7 +40,7 @@ test("one- and two-character inputs do not send unusable address lookups", async
   await page.waitForTimeout(350);
   expect(requests).toBe(0);
   await home.addressInput().fill("1234");
-  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(home.addressSuggestions().first()).toBeVisible();
   expect(requests).toBe(1);
 });
 
@@ -55,7 +55,7 @@ test("editing during a delayed details lookup cancels the old selection", async 
   const home = new HomeEstimatePage(page);
   await home.open();
   await home.addressInput().fill("1234");
-  await page.getByRole("option").first().click();
+  await home.addressSuggestions().first().click();
   await expect(home.addressInput()).toHaveAttribute("aria-busy", "true");
   const edited = "9876 Different Test Street, Mesa, AZ 85201";
   await home.addressInput().fill(edited);
@@ -72,7 +72,7 @@ test("a failed details lookup does not navigate using an unverified prediction",
   const home = new HomeEstimatePage(page);
   await home.open();
   await home.addressInput().fill("1234");
-  await page.getByRole("option").first().click();
+  await home.addressSuggestions().first().click();
   await expect(page.locator("#address-error")).toContainText(/temporarily unavailable/i);
   await expect(page).not.toHaveURL(/\/estimate\?/);
 });
@@ -92,7 +92,7 @@ test("shows a service-area error instead of an outage for an out-of-state addres
   const home = new HomeEstimatePage(page);
   await home.open();
   await home.addressInput().fill("1234");
-  await page.getByRole("option").first().click();
+  await home.addressSuggestions().first().click();
 
   await expect(page.locator("#address-error")).toContainText(/Arizona homes only/i);
   await expect(page.locator("#address-error")).not.toContainText(/temporarily unavailable/i);
@@ -164,7 +164,7 @@ test("rapid repeated address activation issues one place-details request", async
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
 
-  const selectionStatus = page.getByRole("status");
+  const selectionStatus = page.locator("#address-estimate").getByRole("status");
   await expect(selectionStatus).toContainText("Loading selected address...");
   await expect(selectionStatus).toHaveAttribute("aria-busy", "true");
   await expect(

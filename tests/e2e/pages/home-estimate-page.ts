@@ -10,6 +10,10 @@ export class HomeEstimatePage {
     });
   }
 
+  addressSuggestions() {
+    return this.page.getByRole("listbox", { name: "Address suggestions" }).getByRole("option");
+  }
+
   monthlyBillInput() {
     return this.page
       .getByText("What is your monthly electric bill?")
@@ -29,9 +33,7 @@ export class HomeEstimatePage {
 
   async selectTestAddress() {
     await this.addressInput().fill("1234 Test");
-    const option = this.page.getByRole("option", {
-      name: /1234 Test Solar Way/i,
-    });
+    const option = this.addressSuggestions().filter({ hasText: /1234 Test Solar Way/i });
     await expect(option).toBeVisible();
     await option.click();
     await expect(
