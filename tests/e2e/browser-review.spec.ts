@@ -47,6 +47,9 @@ test("missing page provides an accessible recovery route", async ({ page }) => {
 });
 
 test("background motion can be paused and stays stopped", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", { value: { downlink: 10, effectiveType: "4g" } });
+  });
   await page.goto("/");
   const pause = page.getByRole("button", { name: "Pause background", exact: true });
   await expect(pause).toBeVisible();
@@ -60,4 +63,66 @@ test("background motion can be paused and stays stopped", async ({ page }) => {
   await expect(video).toHaveCSS("opacity", "1");
   await page.getByRole("button", { name: "Resume background", exact: true }).click();
   await expect(pause).toBeVisible();
+});
+
+for (const [mode, connection] of [
+  ["low bandwidth", { downlink: 1.5, effectiveType: "4g" }],
+  ["slow mobile hotspot", { effectiveType: "3g" }],
+  ["data saver", { saveData: true, downlink: 10 }],
+] as const) {
+  test(`desktop ${mode} leaves the background off until explicitly requested`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, "connection", { value });
+    }, connection);
+    const movieRequests: string[] = [];
+    await page.route("**/*.mp4", route => {
+      movieRequests.push(route.request().url());
+      return route.abort("failed");
+    });
+    await page.goto("/");
+    const video = page.locator("video");
+    await expect(page.locator("#monthly-bill-input")).toBeEnabled();
+    // Cover the delayed autoplay timer plus its idle deadline.
+    await page.waitForTimeout(2800);
+    expect(movieRequests).toEqual([]);
+    await expect(video).not.toHaveAttribute("src", /.+/);
+    await page.getByRole("button", { name: "Play background", exact: true }).click();
+    await expect.poll(() => movieRequests.length).toBeGreaterThan(0);
+    await expect(page.getByRole("button", { name: /background$/ })).toHaveCount(0);
+    await expect(video).toHaveCSS("opacity", "1");
+    await expect(video).toHaveAttribute("poster", "/hero-poster.jpg");
+    await expect(page.locator("#monthly-bill-input")).toBeEnabled();
+  });
+}
+
+test("a waiting video keeps the poster and stops when reduced motion is enabled", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", { value: { downlink: 10 } });
+  });
+  let finish!: () => void;
+  const stalled = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/*.mp4", async route => {
+    await stalled;
+    await route.abort();
+  });
+  try {
+    await page.goto("/");
+    const video = page.locator("video");
+    await expect(page.getByRole("button", { name: "Pause background" })).toBeVisible();
+    await expect(video).toHaveAttribute("src", /\.mp4$/);
+    await expect(video).toHaveJSProperty("networkState", 2); // NETWORK_LOADING
+    await expect(video).toHaveCSS("opacity", "1");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(video).not.toHaveAttribute("src", /.+/);
+    // Chromium retains the previous currentSrc string even after unloading the resource.
+    await expect(video).toHaveJSProperty("networkState", 0); // NETWORK_EMPTY
+    await expect(video).toHaveJSProperty("readyState", 0); // HAVE_NOTHING
+    await expect(video).toHaveJSProperty("paused", true);
+    await expect(page.getByRole("button", { name: /background$/ })).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(page.getByRole("button", { name: "Play background", exact: true })).toBeVisible();
+    await expect(video).not.toHaveAttribute("src", /.+/);
+  } finally {
+    finish();
+  }
 });
