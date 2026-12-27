@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { annualEnergyMatch, annualMatchLabel, readAnnualUsage } from "../src/lib/annual-usage-match";
+import { estimateAnnualAcKwh } from "../src/lib/solar-production";
 
 test("annual utility use accepts whole kWh with optional grouping, not bills or invalid values", () => {
   assert.deepEqual(readAnnualUsage("  "), { kind: "empty" });
@@ -13,10 +14,11 @@ test("annual utility use accepts whole kWh with optional grouping, not bills or 
 });
 
 test("first-year supply applies the US AC output factor once and retains surplus above 100 percent", () => {
-  assert.deepEqual(annualEnergyMatch(12000, 12000), { acKwh: 10200, gapKwh: -1800, percent: 85 });
-  assert.deepEqual(annualEnergyMatch(20000, 17000), { acKwh: 17000, gapKwh: 0, percent: 100 });
-  assert.deepEqual(annualEnergyMatch(20000, 10000), { acKwh: 17000, gapKwh: 7000, percent: 170 });
-  assert.equal(annualEnergyMatch(13600, 12000)?.acKwh, 11560);
+  assert.deepEqual(annualEnergyMatch(estimateAnnualAcKwh(12000), 12000), { acKwh: 10200, gapKwh: -1800, percent: 85 });
+  assert.deepEqual(annualEnergyMatch(estimateAnnualAcKwh(20000), 17000), { acKwh: 17000, gapKwh: 0, percent: 100 });
+  assert.deepEqual(annualEnergyMatch(estimateAnnualAcKwh(20000), 10000), { acKwh: 17000, gapKwh: 7000, percent: 170 });
+  assert.equal(annualEnergyMatch(estimateAnnualAcKwh(13600), 12000)?.acKwh, 11560);
+  assert.equal(annualEnergyMatch(11560, 12000)?.acKwh, 11560);
 });
 
 test("no result for missing production or unusable usage; rounding cannot falsely imply an annual match", () => {

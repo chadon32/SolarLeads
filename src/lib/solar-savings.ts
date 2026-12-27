@@ -5,40 +5,46 @@ import {
   SOLAR_SELF_CONSUMPTION_SHARE,
 } from "@/lib/solar-assumptions";
 
-/**
- * First-year bill savings from solar under Arizona net billing. Power used at
- * home as it is produced saves the retail rate; the rest is exported for the
- * utility's export credit. Credits only offset the energy part of the bill,
- * so the fixed monthly charge always remains.
- */
-export function estimateAnnualSolarSavings({
-  annualKwh,
-  monthlyBill,
-}: {
+type SavingsInput = {
   annualKwh: number | null | undefined;
   monthlyBill?: number | null;
-}) {
-  const production = Number(annualKwh);
-  if (!Number.isFinite(production) || production <= 0) return 0;
+};
 
+export const STANDARD_BILL_ASSUMPTIONS = {
+  retail: ARIZONA_AVG_RATE_PER_KWH,
+  exportRate: ARIZONA_EXPORT_CREDIT_PER_KWH,
+  fixed: ARIZONA_FIXED_MONTHLY_CHARGE,
+  directShare: SOLAR_SELF_CONSUMPTION_SHARE,
+};
+
+/** Usable AC kWh in, annual dollars out. Apply the cap before rounding. */
+export function solarBillBreakdown(
+  { annualKwh, monthlyBill }: SavingsInput,
+  plan = STANDARD_BILL_ASSUMPTIONS
+) {
+  const production = Number.isFinite(annualKwh) ? Math.max(0, Number(annualKwh)) : 0;
   const bill = Number(monthlyBill);
-  const selfUsedShare = production * SOLAR_SELF_CONSUMPTION_SHARE;
+  const hasBill = Number.isFinite(bill) && bill > 0;
+  const offsettableAnnual = hasBill ? Math.max(0, (bill - plan.fixed) * 12) : Infinity;
+  const usageKwh = offsettableAnnual / plan.retail;
+  const directKwh = Math.min(production * plan.directShare, usageKwh);
+  const exportedKwh = production - directKwh;
+  const directValue = Math.min(offsettableAnnual, directKwh * plan.retail);
+  const exportValue = exportedKwh * plan.exportRate;
+  const credit = Math.min(exportValue, Math.max(0, offsettableAnnual - directValue));
+  const annualSavings = Math.round(directValue + credit);
 
-  if (!Number.isFinite(bill) || bill <= 0) {
-    return Math.round(
-      selfUsedShare * ARIZONA_AVG_RATE_PER_KWH +
-        (production - selfUsedShare) * ARIZONA_EXPORT_CREDIT_PER_KWH
-    );
-  }
+  return {
+    annualSavings,
+    usageKwh: hasBill ? Math.round(usageKwh) : null,
+    directKwh: Math.round(directKwh),
+    exportedKwh: Math.round(production) - Math.round(directKwh),
+    directSavings: Math.round(directValue),
+    exportSavings: annualSavings - Math.round(directValue),
+    capped: exportValue - credit > 0.005,
+  };
+}
 
-  const offsettableAnnual = Math.max(0, (bill - ARIZONA_FIXED_MONTHLY_CHARGE) * 12);
-  const usageKwh = offsettableAnnual / ARIZONA_AVG_RATE_PER_KWH;
-  const selfUsed = Math.min(selfUsedShare, usageKwh);
-  const selfUsedValue = selfUsed * ARIZONA_AVG_RATE_PER_KWH;
-  const exportCredit = Math.min(
-    (production - selfUsed) * ARIZONA_EXPORT_CREDIT_PER_KWH,
-    offsettableAnnual - selfUsedValue
-  );
-
-  return Math.round(selfUsedValue + Math.max(0, exportCredit));
+export function estimateAnnualSolarSavings(input: SavingsInput) {
+  return solarBillBreakdown(input).annualSavings;
 }

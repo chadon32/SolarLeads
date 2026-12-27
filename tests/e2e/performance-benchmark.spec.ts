@@ -89,5 +89,14 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 393, height: 852
     await writeFile(`${directory}/roof-${viewport.width}.json`, JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
     expect(errors).toEqual([]);
+    // The anchors and constraints of this synthetic roof permit 95 of 100 candidates.
+    expect(result.panelCount).toBe("95");
+    expect(result.idleFramesPerSecond).toBe(0);
+    expect(result.idleDrawsPerSecond).toBe(0);
+    expect(afterOrbit.frames - beforeOrbit.frames).toBeGreaterThan(0);
+    expect(result.orbitInstancedDraws).toBeGreaterThan(0);
+    // Elapsed time is diagnostic; the draw budget is independent of runner speed.
+    expect(result.orbitDrawsPerFrame).toBeGreaterThan(0);
+    expect(result.orbitDrawsPerFrame).toBeLessThanOrEqual(20);
   });
 }

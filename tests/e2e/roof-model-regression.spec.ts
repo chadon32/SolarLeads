@@ -57,6 +57,36 @@ async function openHouse(page: Page, kind: SyntheticRoofKind, options: Synthetic
   return { roof, scene };
 }
 
+test("a delayed 3D roof does not displace the Send Report target", async ({ page }) => {
+  await installSafeApiMocks(page);
+  await installSyntheticRoof(page, "gable", { pixelSizeMeters: 0.25, maskErosionPx: 2 });
+  let finish!: () => void;
+  const waitForTest = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/__e2e__/synthetic-gable-dsm.tif", async route => {
+    await waitForTest;
+    await route.fallback();
+  });
+  const send = page.getByRole("tab", { name: "Send Report", exact: true });
+  const top = () => send.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
+  let before: number;
+  try {
+    const requested = page.waitForRequest("**/__e2e__/synthetic-gable-dsm.tif");
+    await page.goto("/estimate?address=" + encodeURIComponent(TEST_ADDRESS));
+    await requested;
+    await expect(send).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await expect(page.getByText(/Explore roof sections/)).toHaveCount(0);
+    before = await top();
+  } finally {
+    finish();
+  }
+  await expect(page.getByTestId("roof-scene-3d")).toHaveAttribute("data-roof-model", "reconstructed", { timeout: 30000 });
+  await expect(page.getByText(/Explore roof sections/)).toBeVisible();
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  await send.click();
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+});
+
 for (const house of HOUSES) {
   test(`${house.kind} roof rebuilds as one building`, async ({ page }) => {
     const errors: string[] = [];
@@ -70,8 +100,81 @@ for (const house of HOUSES) {
   });
 }
 
+test("hiding the last tree clears its shadow and restoring it redraws the same site", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { scene } = await openHouse(page, "gable", { tree: true });
+  const toggle = scene.getByRole("button", { name: "Trees", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  // A missing toggle changes the viewer's safe insets. Match the toolbar width
+  // on both pages so that we compare shadows, not a re-centered camera.
+  async function align(viewer: Locator) {
+    await page.addStyleTag({ content: '[data-viewer-overlay]:has(button[aria-label="View roof from above"]) {width:321px!important}' });
+    await viewer.scrollIntoViewIfNeeded();
+    await page.mouse.move(2, 2);
+  }
+  async function settledPixels(viewer: Locator) {
+    let last: Buffer | undefined;
+    await expect.poll(async () => {
+      const image = await viewer.locator("canvas").screenshot({ style: "[data-viewer-overlay] {opacity:0!important}" });
+      const stable = last?.equals(image) ?? false;
+      last = image;
+      return stable;
+    }, { timeout: 12_000, intervals: [350, 450, 600] }).toBe(true);
+    const sharp = (await import("sharp")).default;
+    return sharp(last!).removeAlpha().raw().toBuffer();
+  }
+  function changed(a: Buffer, b: Buffer) {
+    expect(a.length).toEqual(b.length);
+    let pixels = 0;
+    for (let i = 0; i < a.length; i += 3) {
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 5) pixels++;
+    }
+    return pixels;
+  }
+  await align(scene);
+  const shown = await settledPixels(scene);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const hidden = await settledPixels(scene);
+  const removed = changed(shown, hidden);
+  expect(removed).toBeGreaterThan(1000);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(changed(shown, await settledPixels(scene))).toBeLessThan(removed * 0.1);
+
+  const { scene: bare } = await openHouse(page, "gable", {});
+  await expect(bare).toHaveAttribute("data-tree-count", "0");
+  await align(bare);
+  expect(changed(hidden, await settledPixels(bare))).toBeLessThan(removed * 0.1);
+});
+
+test("a bare site has no trees or surroundings controls", async ({ page }) => {
+  const { scene } = await openHouse(page, "gable", {});
+  await expect(scene).toHaveAttribute("data-tree-count", "0");
+  await expect(scene).toHaveAttribute("data-neighbor-count", "0");
+  await expect(scene.getByRole("button", { name: /trees|nearby roofs/i })).toHaveCount(0);
+  await expect(scene).not.toHaveAccessibleDescription(/\btrees?\b/i);
+});
+
+test("nearby roofs without trees have a working roof-only control", async ({ page }) => {
+  const { scene } = await openHouse(page, "gable", { neighbor: true });
+  await expect(scene).toHaveAttribute("data-tree-count", "0");
+  await expect(scene).toHaveAttribute("data-neighbor-count", "1");
+  await expect(scene.getByRole("button", { name: /trees/i })).toHaveCount(0);
+  await expect(scene).not.toHaveAccessibleDescription(/\btrees?\b/i);
+  const roofs = scene.getByRole("button", { name: "Nearby roofs" });
+  await expect(roofs).toHaveText("Roofs");
+  await roofs.click();
+  await expect(roofs).toHaveAttribute("aria-pressed", "false");
+  await roofs.click();
+  await expect(roofs).toHaveAttribute("aria-pressed", "true");
+});
+
 test("viewer controls never slide under each other, even with the longer obstruction hint", async ({ page }) => {
   const { scene } = await openHouse(page, "gable", { rooftopUnit: true, tree: true });
+  await expect(scene).toHaveAttribute("data-tree-count", "1");
+  await expect(scene.getByRole("button", { name: "Trees", exact: true })).toBeVisible();
   await expect(page.getByText(/Grey blocks are raised features/)).toBeVisible();
   expect(await overlappingOverlays(page)).toEqual([]);
   await selectRoofFace(page, scene);

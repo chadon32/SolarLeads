@@ -153,10 +153,16 @@ For a delivery requiring review, check the provider record and the saved deliver
 
 The website, saved reports, PDF panel overlays, and 3D model now use the same cohesive panel cohort. Sparse provider configurations are interpolated only when per-panel energy is unavailable. Negative 20-year net benefits remain negative and are labeled as losses; catalog prices and tax assumptions are unchanged.
 
-For a local smoke check that does not create a lead or call paid services, run
-the dev server and then `npm run qa:browser`. Set `BASE_URL` to point the
-browser check at another deployment. The check verifies the homepage copy,
-unsigned PDF rejection, and unauthenticated dashboard mutation rejection.
+For a release check, run `npm run qa:browser` against a running local site
+(default `http://localhost:3000`) or set `BASE_URL` to the HTTPS origin.
+The check loads the real app at phone width, changes the interactive sample,
+then uses synthetic address, roof and report API fixtures. It checks the 3D
+canvas, panel-count comparison, financing controls and blank report errors.
+External page traffic and unmatched API or write requests are blocked. A
+separate read-only GET checks that the server rejects an unsigned PDF. This
+does not verify paid provider availability or email delivery. Only on an
+isolated loopback test server, set `QA_LOCAL_MUTATION_CHECKS=true` to also
+verify unauthenticated dashboard mutation rejection.
 
 ## iPhone app
 

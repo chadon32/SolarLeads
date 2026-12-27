@@ -1,9 +1,10 @@
 import { calculateFederalResidentialSolarCredit } from "@/lib/financial-model";
 import { getUsableAreaM2, type RoofAnalysis } from "@/lib/roof-analysis";
-import { INSTALLED_COST_PER_WATT } from "@/lib/solar-assumptions";
+import { INSTALLED_COST_PER_WATT, STANDARD_PANEL_WATTS } from "@/lib/solar-assumptions";
 import { getMaxPanelCount } from "@/lib/solar-metrics";
 
 import { getSelectedPanelEnergy } from "@/lib/selected-panel-energy";
+import { estimateAnnualAcKwh } from "@/lib/solar-production";
 import type { ModuleFaceLayout } from "@/lib/module-face";
 import { estimateAnnualSolarSavings } from "@/lib/solar-savings";
 
@@ -48,10 +49,6 @@ export type PanelFit = {
   taxCredit: number;
   netCost: number;
   paybackYears: number;
-  azHeatLoss: string;
-  adjustedEfficiency: string;
-  recommended: boolean;
-  fits: boolean;
 };
 
 export const SOLAR_PANELS: SolarPanel[] = [
@@ -274,17 +271,17 @@ export function getPanelDimensionsMeters(
   };
 }
 
-export function getPanelFit(
-  panel: SolarPanel,
-  input: {
-    roofData?: RoofAnalysis | null;
-    usableAreaM2?: number | null;
-    monthlyBill?: number | null;
-    selectedPanelCount?: number | null;
-    maxSunshineHoursPerYear?: number | null;
-    inverterCostAdderPerWatt?: number | null;
-  }
-): PanelFit {
+type PanelFitInput = {
+  roofData?: RoofAnalysis | null;
+  usableAreaM2?: number | null;
+  monthlyBill?: number | null;
+  selectedPanelCount?: number | null;
+  maxSunshineHoursPerYear?: number | null;
+  inverterCostAdderPerWatt?: number | null;
+};
+
+/** The size limit does not require picking a layout or calculating its yield. */
+export function getPanelCapacity(panel: SolarPanel, input: Pick<PanelFitInput, "roofData" | "usableAreaM2">) {
   const usableArea =
     input.usableAreaM2 ??
     (input.roofData ? getUsableAreaM2(input.roofData) : 0);
@@ -311,10 +308,14 @@ export function getPanelFit(
       preliminaryCapacity * (providerPanelAreaM2 / panelAreaM2)
     )
   );
-  const maxPanelsFit = Math.max(
+  return Math.max(
     0,
     Math.min(preliminaryCapacity, moduleAdjustedCapacity)
   );
+}
+
+export function getPanelFit(panel: SolarPanel, input: PanelFitInput): PanelFit {
+  const maxPanelsFit = getPanelCapacity(panel, input);
   const requestedCount =
     input.selectedPanelCount && input.selectedPanelCount > 0
       ? Math.max(0, Math.floor(input.selectedPanelCount))
@@ -330,15 +331,14 @@ export function getPanelFit(
   const providerAnnualKwh = input.roofData
     ? getSelectedPanelEnergy(input.roofData, selectedCount, getPanelDimensionsMeters(panel))
     : 0;
-  const providerPanelWatts = Math.max(
-    Number(input.roofData?.panelCapacityWatts ?? 400),
-    1
-  );
-  const annualKwh = Math.round(
-    input.roofData
-      ? providerAnnualKwh * (panel.watts / providerPanelWatts)
-      : exactSystemKw * Math.max(sunshineHours, 0) * 0.8
-  );
+  const ratedWatts = Number(input.roofData?.panelCapacityWatts);
+  const providerPanelWatts = Number.isFinite(ratedWatts) && ratedWatts > 0
+    ? ratedWatts
+    : STANDARD_PANEL_WATTS;
+  // The sunshine-hours fallback already includes its own loss factor.
+  const annualKwh = input.roofData
+    ? estimateAnnualAcKwh((providerAnnualKwh * panel.watts) / providerPanelWatts)
+    : Math.round(exactSystemKw * Math.max(sunshineHours, 0) * 0.8);
   const annualBill =
     input.monthlyBill && input.monthlyBill > 0 ? input.monthlyBill * 12 : null;
   const annualSavings = estimateAnnualSolarSavings({ annualKwh, monthlyBill: annualBill ? annualBill / 12 : null });
@@ -350,18 +350,13 @@ export function getPanelFit(
   const taxCredit = calculateFederalResidentialSolarCredit(systemCost);
   const netCost = Math.max(systemCost - taxCredit, 0);
   const paybackYears = annualSavings > 0 ? roundTo(netCost / annualSavings, 1) : 0;
-  const azHeatLoss = 4.4 * Math.abs(panel.tempCoefficient) / 100;
 
   return {
     annualKwh,
     annualSavings,
-    adjustedEfficiency: `${roundTo((1 - azHeatLoss) * 100, 1)}%`,
-    azHeatLoss: `${roundTo(azHeatLoss * 100, 1)}% loss in AZ heat`,
-    fits: maxPanelsFit >= 6,
     maxPanelsFit: selectedCount,
     netCost,
     paybackYears,
-    recommended: paybackYears > 0 && paybackYears < 10 && selectedCount >= 10,
     systemCost,
     systemKw,
     taxCredit,

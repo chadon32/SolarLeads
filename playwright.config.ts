@@ -88,11 +88,16 @@ export default defineConfig({
     },
     {
       name: "mobile",
-      testMatch: /(?:mobile|salesperson|estimate-planning|bill-average|installer-handoff|estimate-invite|report-recovery|report-request-review|panel-schedule|estimate-resume)\.spec\.ts/,
+      testMatch: /(?:mobile|salesperson|estimate-planning|bill-average|financing|installer-handoff|estimate-invite|report-recovery|report-request-review|panel-schedule|estimate-resume)\.spec\.ts/,
       use: {
         ...devices["iPhone 13"],
         viewport: { width: 390, height: 844 },
       },
+    },
+    {
+      name: "iphone-15-pro",
+      testMatch: /(?:mobile|financing|native-navigation)\.spec\.ts/,
+      use: { ...devices["iPhone 15 Pro"], viewport: { width: 393, height: 852 } },
     },
     {
       name: "small-mobile",

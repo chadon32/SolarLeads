@@ -11,6 +11,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { ButtonLink } from "@/components/ui/button";
+import { LayoutCostCheck } from "@/components/layout-cost-check";
+import type { LayoutInputs } from "@/lib/layout-cost-check";
 import { formatDisplayAddress } from "@/lib/address-format";
 import {
   getGoogleBoundsLiteral,
@@ -26,11 +28,13 @@ import { insetPolygon, type RoofGeoBounds, type RoofAnalysis } from "@/lib/roof-
 import { readGeoTiffRaster, type RasterData } from "@/lib/geotiff-utils";
 import type { RoofAnalysisProof } from "@/lib/roof-analysis-proof";
 import { buildActiveSolarEstimate } from "@/lib/active-solar-estimate";
-import { STANDARD_PANEL_WATTS } from "@/lib/solar-assumptions";
+import { ARIZONA_AVG_ANNUAL_HOME_KWH, ARIZONA_FIXED_MONTHLY_CHARGE, STANDARD_PANEL_WATTS } from "@/lib/solar-assumptions";
+import { estimateAnnualAcKwh } from "@/lib/solar-production";
 import {
   formatCompassDirection,
   getMaxPanelCount,
   getProviderPanelCandidateCount,
+  PRACTICAL_PANEL_FLOOR,
 } from "@/lib/solar-metrics";
 import {
   getPanelDimensionsMeters,
@@ -120,6 +124,10 @@ type LayerVisibility = {
 };
 
 type AnalysisMetrics = {
+  layoutInputs: LayoutInputs;
+  billWithSolar: number;
+  maxSelectablePanelCount: number;
+  recommendedPanelCount: number;
   roofArea: number;
   usableArea: number;
   averageRoofPitch: number;
@@ -135,7 +143,6 @@ type AnalysisMetrics = {
   carbonOffsetTons: number;
   treesEquivalent: number;
   recommendedSegment?: RoofAnalysis["roofSegments"][number];
-  financingFrom: number;
   orientationLabel: string;
 };
 
@@ -532,12 +539,15 @@ export function SolarAnalysis({
       return null;
     }
 
-    const activeEstimate = buildActiveSolarEstimate({
+    const layoutInputs = {
       analysis: roofData,
       batteryCost,
       inverterCostAdderPerWatt,
       monthlyBill,
       selectedPanel: selectedPanel ?? SOLAR_PANELS[0],
+    };
+    const activeEstimate = buildActiveSolarEstimate({
+      ...layoutInputs,
       selectedPanelCount: selectedPanelCount || undefined,
     });
     const sharedMetrics = activeEstimate.baseMetrics;
@@ -558,11 +568,14 @@ export function SolarAnalysis({
         .find((segment) => segment.usable) ?? roofData.roofSegments[0];
 
     return {
+      layoutInputs,
       roofArea: sharedMetrics.grossRoofAreaM2,
       usableArea: sharedMetrics.usableRoofAreaM2,
       averageRoofPitch: sharedMetrics.avgPitchDeg,
       annualSunlightHours: sharedMetrics.annualSunlightHours,
       selectedPanelCount: activeEstimate.panelCount,
+      billWithSolar: activeEstimate.billWithSolar,
+      recommendedPanelCount: activeEstimate.recommendedPanelCount,
       maxSelectablePanelCount: activeEstimate.maxPanelCount,
       selectedSystemKw: activeEstimate.systemKw,
       selectedAnnualKwh,
@@ -574,7 +587,6 @@ export function SolarAnalysis({
       carbonOffsetTons,
       treesEquivalent,
       recommendedSegment,
-      financingFrom: Math.round(activeEstimate.netCostAfterCredit / 300),
       orientationLabel: sharedMetrics.primaryOrientationLabel,
     };
   }, [
@@ -743,18 +755,14 @@ export function SolarAnalysis({
               </div>
               <div className="mt-3">
                 <PanelSelectionSlider
-                  value={metrics.selectedPanelCount}
-                  max={metrics.maxSelectablePanelCount}
+                  key={address}
+                  metrics={metrics}
                   onChange={setSelectedPanelCount}
                   canRenderPanels={roofData.solarPanels.length > 0}
                 />
               </div>
-              <div className="mt-4 grid gap-2 px-1 sm:px-2">
+              <div className="mt-3 grid gap-2 px-1 sm:px-2">
                 <ConfidenceReadouts roofData={roofData} />
-                <p className="text-sm leading-6 text-ink-dim">
-                  Panel positions are a first layout from Google&rsquo;s roof data. Final panel placement
-                  needs installer verification: they measure the roof, fire setbacks and wiring.
-                </p>
               </div>
             </div>
           </article>
@@ -821,8 +829,8 @@ export function SolarAnalysis({
               </SidebarPanel>
 
               <PanelSelectionSlider
-                value={metrics.selectedPanelCount}
-                max={metrics.maxSelectablePanelCount}
+                key={address}
+                metrics={metrics}
                 onChange={setSelectedPanelCount}
                 canRenderPanels={roofData.solarPanels.length > 0}
               />
@@ -1431,7 +1439,9 @@ function ViewportCanvas({
           </div>
         ) : null}
       </div>
-      {is3dView && <div ref={setSectionListHost} />}
+      {/* Reserve the collapsed explorer row while the 3D bundle and elevation data load.
+          Otherwise its portal can move the report tabs out from under a tap. */}
+      {is3dView && <div ref={setSectionListHost} className="min-h-[calc(2.75rem+2px)]" />}
       {!showMapFallback || is3dView ? (
         <MobileMapControls
           layerVisibility={layerVisibility}
@@ -2132,7 +2142,7 @@ function createEstimatedSunlightQualityOverlays({
   const quality = calculateSunlightQuality({
     annualSavings: roofData.annualSavingsUSD,
     annualSunlightHours: roofData.annualSunlightHours,
-    coveragePct: Math.min(100, Math.round((roofData.annualKwh / 14_000) * 100)),
+    coveragePct: Math.min(100, Math.round((estimateAnnualAcKwh(roofData.annualKwh) / ARIZONA_AVG_ANNUAL_HOME_KWH) * 100)),
     grossRoofAreaM2: roofData.grossRoofAreaM2,
     orientationLabel: formatCompassDirection(roofData.primaryRoofAzimuth),
     panelCount: roofData.panelCount,
@@ -3482,52 +3492,95 @@ function getRoofBoundsCenter(bounds: RoofGeoBounds | null) {
 }
 
 function PanelSelectionSlider({
-  value,
-  max,
+  metrics,
   onChange,
   canRenderPanels,
 }: {
-  value: number;
-  max: number;
+  metrics: AnalysisMetrics;
   onChange: (value: number) => void;
   canRenderPanels: boolean;
 }) {
-  const safeMax = Math.max(1, max);
-  const current = Math.min(value, safeMax);
+  const [restore, setRestore] = useState<{ from: number; to: number } | null>(null);
+  const sliderRef = useRef<HTMLInputElement>(null);
+  const { selectedPanelCount: current, maxSelectablePanelCount: safeMax, recommendedPanelCount: suggested, layoutInputs } = metrics;
+  if (!safeMax || !current) {
+    return <p className="p-2 text-sm text-ink-muted">No usable panel positions were returned for this roof. Ask an installer to check the dimensions.</p>;
+  }
+  function change(next: number, remember = false) {
+    if (next === current || next < 1 || next > safeMax) return;
+    setRestore(remember ? { from: current, to: next } : null);
+    onChange(next);
+  }
+  function changeAndReturnFocus(next: number, remember = false) {
+    change(next, remember);
+    sliderRef.current?.focus();
+  }
+  const canRestore = restore !== null && restore.to === current && restore.from <= safeMax;
+  const stepClass = "grid size-11 shrink-0 place-items-center rounded-full border border-ridge bg-night text-xl font-semibold text-ink disabled:opacity-40";
+  const presetClass = "min-h-11 flex-1 rounded-control border border-ridge px-2 py-1 text-sm font-semibold text-ink max-[380px]:px-1 max-[380px]:text-[13px] enabled:hover:bg-white/10 aria-disabled:border-sun/40 aria-disabled:bg-sun/10 aria-disabled:text-sun";
+  const showBillTarget = suggested > 0 && suggested < safeMax && (layoutInputs.monthlyBill ?? 0) > ARIZONA_FIXED_MONTHLY_CHARGE;
 
   return (
-    <div className="px-1 sm:px-2">
-      <p className="text-base font-semibold text-ink">
-        Panels: {current} of {safeMax}
-      </p>
-      <p className="mt-1 text-sm leading-6 text-ink-muted">
-        We start with the size that best matches your bill. {safeMax} is the most that fit on the usable
-        parts of your roof after fire-code setbacks; an installer confirms it.
-      </p>
-      <input
-        type="range"
-        min={1}
-        max={safeMax}
-        value={current}
-        onChange={(event) => onChange(Number(event.target.value))}
-        aria-label="Number of solar panels"
-        aria-valuetext={`${current} of ${safeMax} panels`}
-        // h-11 keeps the visual track thin while giving the control a ~44px
-        // touch area; the bare input was 16px tall and awkward to grab on a
-        // phone, which matters because this is the primary sizing interaction.
-        className="mt-2 h-11 w-full cursor-pointer accent-sun"
-      />
-      <div className="flex items-center justify-between text-sm text-ink-dim">
-        <span>1 panel</span>
-        <span>{safeMax} panels</span>
+    <section className="px-1 sm:px-2" aria-label="Size your layout">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 tabular-nums">
+        <p className="text-base font-semibold text-ink">Panels: {current} of {safeMax}</p>
+        <p className="text-sm text-ink-muted sm:hidden">{metrics.selectedSystemKw.toFixed(1)} kW</p>
       </div>
-      {!canRenderPanels ? (
-        <p className="mt-2 text-sm leading-6 text-ink-dim">
-          Google didn&rsquo;t return exact panel positions for this home, so the count is estimated from
-          roof area and no panels are drawn.
-        </p>
+      <div className="my-2 flex items-center gap-3">
+        <button type="button" aria-label="Remove one panel" className={stepClass}
+          disabled={current <= 1} onClick={() => change(current - 1)}>&minus;</button>
+        <input
+          ref={sliderRef}
+          type="range"
+          min={1}
+          max={safeMax}
+          value={current}
+          onChange={(event) => change(Number(event.target.value))}
+          aria-label="Number of solar panels"
+          aria-valuetext={`${current} of ${safeMax} panels`}
+          className="h-11 min-w-0 flex-1 cursor-pointer accent-sun"
+        />
+        <button type="button" aria-label="Add one panel" className={stepClass}
+          disabled={current >= safeMax} onClick={() => change(current + 1)}>+</button>
+      </div>
+      {showBillTarget || current < safeMax || canRestore ? (
+        <div className="flex flex-wrap gap-2">
+          {showBillTarget ? (
+            <button type="button" className={presetClass} aria-disabled={current === suggested}
+              onClick={() => change(suggested, true)}>Bill target <span className="block sm:inline">{suggested} panels</span></button>
+          ) : null}
+          <button type="button" className={presetClass} aria-disabled={current === safeMax}
+            onClick={() => change(safeMax, true)}>Roof max <span className="block sm:inline">{safeMax} panels</span></button>
+          {canRestore ? <button type="button" className={presetClass}
+            onClick={() => changeAndReturnFocus(restore.from)}>Undo <span className="block sm:inline">{restore.from} {restore.from === 1 ? "panel" : "panels"}</span></button> : null}
+        </div>
       ) : null}
-    </div>
+      <div role="status" aria-atomic="true" className="mt-3 grid grid-cols-2 gap-2 rounded-control border border-ridge bg-night/60 p-3 text-xs text-ink-muted">
+        <p>Yearly output<strong className="mt-1 block text-base tabular-nums text-ink">{metrics.selectedAnnualKwh.toLocaleString("en-US")} kWh</strong></p>
+        <p>Est. electric bill<strong className="mt-1 block text-base tabular-nums text-ink">${metrics.billWithSolar.toLocaleString("en-US")}/mo</strong></p>
+        <p className="col-span-2 border-t border-ridge pt-2 leading-5">
+          Est. ${metrics.monthlySavings.toLocaleString("en-US")}/mo saved on electricity, before system costs.
+          {metrics.twentyYearNetSavings < 0 ? <span className="block text-amber-100">
+            Cash cost exceeds 20 years of bill savings by ${Math.abs(metrics.twentyYearNetSavings).toLocaleString("en-US")}.
+          </span> : null}
+        </p>
+      </div>
+      {safeMax > PRACTICAL_PANEL_FLOOR && !!layoutInputs.monthlyBill && (
+        <LayoutCostCheck
+          key={[layoutInputs.selectedPanel.id, layoutInputs.inverterCostAdderPerWatt, layoutInputs.batteryCost, layoutInputs.monthlyBill, safeMax].join(":")}
+          input={layoutInputs}
+          currentCount={current}
+          currentNet={metrics.twentyYearNetSavings}
+          onApply={(count) => changeAndReturnFocus(count, true)}
+        />
+      )}
+      <p className="mt-2 text-xs leading-5 text-ink-muted">
+        {canRenderPanels
+          ? "Final panel placement requires installer verification of roof dimensions, fire setbacks and wiring."
+          : "Google did not supply exact positions. Capacity is estimated from roof area; no panels are drawn."}
+        {showBillTarget ? " Bill target estimates usage, not a $0 bill." : ""}
+      </p>
+    </section>
   );
 }
 
@@ -3565,8 +3618,10 @@ function SunroofSummaryCard({
       <div className="space-y-0">
         <SummaryMetric
           tone="sun"
-          value={`${metrics.annualSunlightHours.toLocaleString()} hours of usable sunlight per year`}
-          detail="Estimated from live annual flux and roof orientation data"
+          value={`${metrics.annualSunlightHours.toLocaleString()} peak sun hours per year`}
+          detail={metrics.layoutInputs.analysis.sunlightHoursEstimated
+            ? "Assumed for planning, not a site reading"
+            : "Estimated at the sunniest roof point, not an average across panels"}
         />
         <SummaryMetric
           tone="area"
@@ -3622,7 +3677,7 @@ function ConfidenceReadouts({ roofData }: { roofData: RoofAnalysis }) {
   const weakest = readouts.reduce((low, readout) => (readout.score < low.score ? readout : low));
   const explanation =
     weakest.level === "High" || weakest.level === "Good"
-      ? "The roof outline and panel positions line up well with the aerial photos."
+      ? "The roof data supports a preliminary estimate, not a site survey."
       : weakest.level === "Moderate"
         ? "Parts of the roof were hard to read from the aerial photos, so an installer should check the layout."
         : "Google had little detail for this roof, so treat the layout as a rough guide.";
@@ -3734,7 +3789,7 @@ function RoofStatsPanel({
         <MetricRow label="Roof depth" source="Solar API" value={`${roofData.depthM.toFixed(1)} m`} />
         <MetricRow label="Gross roof area" source="Solar API" value={`${metrics.roofArea.toFixed(1)} sq m`} />
         <MetricRow label="Usable roof area" source="Solar API" value={`${metrics.usableArea.toFixed(1)} sq m`} />
-        <MetricRow label="Annual sunlight" source="Solar API" value={`${metrics.annualSunlightHours.toLocaleString()} hrs`} />
+        <MetricRow label="Peak sun / year" source={roofData.sunlightHoursEstimated ? "Assumed" : "Solar API"} value={`${metrics.annualSunlightHours.toLocaleString()} hrs`} />
         <MetricRow label="Average roof pitch" source="Solar API" value={`${metrics.averageRoofPitch.toFixed(1)} deg`} />
         <MetricRow label="Primary orientation" source="Solar API" value={metrics.orientationLabel} />
         <MetricRow
@@ -3899,8 +3954,8 @@ function FinancialSnapshot({ metrics }: { metrics: AnalysisMetrics }) {
         <MetricRow label="Estimated system size" source="User-adjusted" value={`${metrics.selectedSystemKw.toFixed(1)} kW`} />
         <MetricRow label="Monthly savings" source="Modeled" value={`$${metrics.monthlySavings.toLocaleString()}`} />
         <MetricRow label="Yearly savings" source="Modeled" value={`$${metrics.selectedAnnualSavingsUSD.toLocaleString()}`} />
-        <MetricRow label="Estimated payback" source="Modeled" value={`${metrics.roiYears.toFixed(1)} yrs`} />
-        <MetricRow label="Financing from" source="Illustrative" value={`$${metrics.financingFrom}/mo`} />
+        <MetricRow label="Estimated payback" source="Modeled" value={metrics.roiYears > 0 ? `${metrics.roiYears.toFixed(1)} yrs` : "Not available"} />
+        <MetricRow label="Remaining bill" source="Modeled" value={`$${metrics.billWithSolar}/mo`} />
       </div>
     </div>
   );

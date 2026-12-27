@@ -46,6 +46,7 @@ export type SolarAdvisorProfile = {
 export type SolarAdvisorInput = {
   annualSavings: number;
   annualSunlightHours: number;
+  sunlightHoursEstimated?: boolean;
   coveragePct: number;
   grossRoofAreaM2?: number;
   monthlyBill?: number | null;
@@ -54,7 +55,8 @@ export type SolarAdvisorInput = {
   paybackYears?: number;
   rejectedCandidateCount?: number;
   roofSegments?: Array<
-    Pick<RoofSegment, "areaM2" | "azimuthDeg" | "label" | "panelsFit" | "usable">
+    Pick<RoofSegment, "areaM2" | "azimuthDeg" | "label" | "panelsFit" | "usable" | "medianSunHours">
+      & Partial<Pick<RoofSegment, "pitchDeg">>
   >;
   shadingRisk?: RoofAnalysis["shadingRisk"];
   suitabilityScore?: number;
@@ -113,6 +115,7 @@ export function buildSolarAdvisorInputFromAnalysis(
   return {
     annualSavings: metrics.annualSavings,
     annualSunlightHours: metrics.annualSunlightHours,
+    sunlightHoursEstimated: analysis.sunlightHoursEstimated || analysis.source !== "solar-api",
     coveragePct: metrics.coveragePct,
     grossRoofAreaM2: metrics.grossRoofAreaM2,
     monthlyBill,
@@ -172,7 +175,9 @@ export function generateSuitabilityExplanation(
   const positiveFactors: string[] = [];
   const limitingFactors: string[] = [];
 
-  if (input.annualSunlightHours >= 1900) {
+  if (input.sunlightHoursEstimated) {
+    limitingFactors.push("Sunlight hours are assumed. Confirm shade at the selected panel locations.");
+  } else if (input.annualSunlightHours >= 1900) {
     positiveFactors.push("Strong annual sunlight for Arizona solar production.");
   } else if (input.annualSunlightHours >= 1700) {
     positiveFactors.push("Moderate annual sunlight with usable roof exposure.");
@@ -233,12 +238,17 @@ export function generateSuitabilityExplanation(
 export function calculateSunlightQuality(input: SolarAdvisorInput) {
   const hourlyQuality = getSunlightQualityFromHours(input.annualSunlightHours);
   const baseScore = hourlyQuality.score;
-  const source: "Solar API" | "Estimated" = input.roofSegments?.length
+  const source: "Solar API" | "Estimated" = !input.sunlightHoursEstimated && input.roofSegments?.length
     ? "Solar API"
     : "Estimated";
   const segments =
     input.roofSegments?.slice(0, 4).map((segment): SunlightQualitySegment => {
-      const orientationScore = getOrientationScore(segment.azimuthDeg);
+      if (segment.medianSunHours !== undefined && Number.isFinite(segment.medianSunHours) && segment.medianSunHours >= 0) {
+        const { quality, score } = getSunlightQualityFromHours(segment.medianSunHours);
+        return { label: `${capitalize(segment.label)} plane`, quality, score, source: "Solar API" };
+      }
+      const orientationScore = segment.pitchDeg !== undefined && segment.pitchDeg < 1
+        ? baseScore : getOrientationScore(segment.azimuthDeg);
       const capacityScore = segment.usable
         ? Math.min(100, 45 + segment.panelsFit * 5)
         : 20;
@@ -252,7 +262,7 @@ export function calculateSunlightQuality(input: SolarAdvisorInput) {
         label: `${capitalize(segment.label)} plane`,
         quality: getRoofQualityLabel(score),
         score,
-        source,
+        source: "Estimated",
       };
     }) ?? [];
   const score = baseScore;
@@ -263,10 +273,9 @@ export function calculateSunlightQuality(input: SolarAdvisorInput) {
     score,
     segments,
     source,
-    summary:
-      source === "Solar API"
-        ? `Sunlight quality is estimated from Solar API roof planes, orientation, usable area, and accepted panel candidates. Overall quality is ${label}.`
-        : `Sunlight quality is estimated from modeled roof suitability because detailed segment data is unavailable. Overall quality is ${label}.`,
+    summary: input.sunlightHoursEstimated
+      ? "This rating uses assumed sunlight hours. Confirm roof exposure before relying on it."
+      : "The overall rating uses the sunniest roof point. Other areas may receive less sun. Check for shade at the proposed panel locations.",
   };
 }
 

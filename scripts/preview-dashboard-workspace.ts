@@ -70,6 +70,11 @@ let leads = Array.from({ length: 64 }, (_, index) => {
       version: 3,
       createdAt,
       monthlyBill: 200,
+      // Deliberately different from today's rates: first receipt is stamped, others are legacy.
+      estimateBasis: index === 0 ? {
+        acFactor: 0.83, directShare: 2 / 3, fixed: 12, retail: 0.18, exportRate: 0.04,
+        utilityEscalation: 0.02, installedCostPerWatt: 2, batteryCost: 0, marketDate: "2026-02-01",
+      } : undefined,
       roofAnalysis: { carbonOffsetFactorKgPerMwh: 400 },
       metrics: {
         annualKwh: 15000,
@@ -137,7 +142,12 @@ const fixtureServer = createServer(async (request, response) => {
     const projected = matching.slice(0, limit).map((lead) => {
       if (url.searchParams.get("select")?.includes("snapshot_readiness:")) {
         const { report_snapshot, ...record } = lead;
-        return { ...record, snapshot_metrics: report_snapshot.metrics, snapshot_panel_count: null, snapshot_readiness: null };
+        const selection = url.searchParams.get("select") ?? "";
+        return {
+          ...record, snapshot_metrics: report_snapshot.metrics, snapshot_panel_count: null, snapshot_readiness: null,
+          ...(selection.includes("snapshot_basis:report_snapshot->estimateBasis") ? { snapshot_basis: report_snapshot.estimateBasis } : {}),
+          ...(selection.includes("snapshot_bill:report_snapshot->monthlyBill") ? { snapshot_bill: report_snapshot.monthlyBill } : {}),
+        };
       }
       if (!url.searchParams.get("select")?.includes("snapshot_version:")) {
         const columns = url.searchParams.get("select")?.split(",").map(col => col.trim());

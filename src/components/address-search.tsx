@@ -162,6 +162,7 @@ export function AddressSearch({
   const [addressError, setAddressError] = useState<string | null>(null);
   const [isSelecting, setIsSelecting] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const widgetRef = useRef<HTMLDivElement | null>(null);
   const activeIndexRef = useRef(-1);
   const isSelectingRef = useRef(false);
   const selectionController = useRef<AbortController | null>(null);
@@ -291,6 +292,15 @@ export function AddressSearch({
   const autoSelectPrediction = useEffectEvent((prediction: Prediction) => {
     void selectPrediction(prediction);
   });
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !widgetRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    return () => document.removeEventListener("pointerdown", closeOutside, true);
+  }, [open]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -431,7 +441,13 @@ export function AddressSearch({
   };
 
   return (
-    <div className="relative w-full text-left">
+    <div
+      ref={widgetRef}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      className="relative w-full text-left"
+    >
       <label htmlFor="address-search-input" className="mb-2 block text-sm font-semibold text-ink">
         Enter your Arizona address
       </label>
@@ -521,10 +537,7 @@ export function AddressSearch({
               }
 
             }}
-            onBlur={() => {
-              window.setTimeout(() => setOpen(false), 140);
-            }}
-            placeholder="Enter your Arizona address..."
+            placeholder="Street address"
             maxLength={MAX_ADDRESS_LENGTH}
             className={`w-full rounded-full border bg-raised py-3.5 pl-12 pr-4 text-base text-ink outline-none transition-colors placeholder:text-ink-dim focus:border-sky-300 sm:pr-32 ${
               addressError ? "border-rose-300/70" : "border-ridge"

@@ -1,4 +1,5 @@
-import { buildSolarReportSnapshot } from "../../src/lib/report-snapshot";
+import { buildSolarReportSnapshot, rebuildTrustedSolarReportSnapshot } from "../../src/lib/report-snapshot";
+import { getPanelById } from "../../src/lib/solarPanels";
 import type { RoofAnalysis } from "../../src/lib/roof-analysis";
 import { TEST_ADDRESS, TEST_ROOF_ANALYSIS } from "../fixtures/test-data";
 
@@ -40,6 +41,20 @@ export function makePdfLead(variant = "standard") {
     net_system_cost: 21200, solar_suitability_score: 92,
     utility_bill_uploaded: false, report_snapshot: snapshot as typeof snapshot | null,
   };
+  if (variant === "current" || variant === "low-bill") {
+    const selectedPanel = getPanelById("qcells-q-peak-duo");
+    lead.created_at = "2026-12-27T18:00:00.000Z";
+    lead.monthly_bill = variant === "low-bill" ? 14 : 200;
+    lead.report_snapshot = rebuildTrustedSolarReportSnapshot(snapshot, { selectedPanel, monthlyBill: lead.monthly_bill });
+    const { metrics } = lead.report_snapshot;
+    lead.monthly_savings = metrics.monthlySavings;
+    lead.annual_savings = metrics.annualSavings;
+    lead.panel_count = metrics.panelCount;
+    lead.system_size_kw = metrics.systemKw;
+    lead.annual_energy_kwh = metrics.annualKwh;
+    lead.system_cost_before_incentives = Math.round(metrics.panelCount * selectedPanel.watts * selectedPanel.installedCostPerWatt);
+    lead.net_system_cost = lead.system_cost_before_incentives;
+  }
   if (variant === "long") {
     lead.name = "Alexandra Example-Winterbottom and Christopher Example-Winterbottom";
     lead.address = "1234 Demonstration Residential Community Boulevard, Building B, Unit 123456789, Mesa, Arizona 85201, United States";
@@ -71,7 +86,9 @@ export function installPdfFixture(lead = makePdfLead()) {
     if (url.pathname === "/rest/v1/rpc/enforce_request_rate_limit") {
       return Response.json([{ allowed: true, current_count: 1 }]);
     }
-    if (url.pathname === "/rest/v1/leads" && request.method === "GET") return Response.json(lead);
+    if (url.pathname === "/rest/v1/leads" && request.method === "GET") {
+      return Response.json(request.headers.get("accept")?.includes("vnd.pgrst.object") ? lead : [lead]);
+    }
     if (url.pathname === "/rest/v1/leads" && request.method === "PATCH") {
       updates.push(await request.json());
       return new Response(null, { status: 204 });

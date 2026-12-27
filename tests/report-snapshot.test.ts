@@ -9,6 +9,38 @@ import {
 import { buildFallbackRoofAnalysis, type RoofAnalysis } from "../src/lib/roof-analysis";
 import { TEST_ADDRESS, TEST_ROOF_ANALYSIS } from "./fixtures/test-data";
 import { getPanelDimensionsMeters, SOLAR_PANELS } from "../src/lib/solarPanels";
+import { buildActiveSolarEstimate } from "../src/lib/active-solar-estimate";
+
+test("all supported modules keep the active estimate through trusted rebuild and persisted JSON", () => {
+  const analysis = TEST_ROOF_ANALYSIS as RoofAnalysis;
+  for (const selectedPanel of SOLAR_PANELS) {
+    for (const selectedPanelCount of [1, 13, 19, 20, 22, 24, 100]) {
+      for (const batteryCost of [0, 10_000]) {
+        const inverterCostAdderPerWatt = batteryCost ? 0.09 : 0;
+        const active = buildActiveSolarEstimate({
+          analysis, selectedPanel, selectedPanelCount, monthlyBill: 200, batteryCost, inverterCostAdderPerWatt,
+        });
+        const requested = normalizeSolarReportSnapshot(buildSolarReportSnapshot({
+          address: TEST_ADDRESS, analysis, monthlyBill: 200, activePanelCount: active.panelCount,
+        }));
+        assert.ok(requested);
+        const installedCostPerWatt = selectedPanel.installedCostPerWatt + inverterCostAdderPerWatt;
+        const rebuilt = rebuildTrustedSolarReportSnapshot(requested, {
+          selectedPanel, installedCostPerWatt, batteryCost,
+        });
+        const saved = normalizeSolarReportSnapshot(JSON.parse(JSON.stringify(rebuilt)));
+        assert.ok(saved?.estimateBasis);
+        assert.equal(saved.estimateBasis.batteryCost, batteryCost);
+        assert.equal(saved.estimateBasis.installedCostPerWatt, installedCostPerWatt);
+        assert.equal(saved.panelCount, active.panelCount);
+        assert.equal(saved.metrics.annualKwh, active.annualKwh);
+        assert.equal(saved.metrics.annualSavings, active.annualSavings);
+        assert.equal(saved.metrics.paybackYears, active.paybackYears);
+        assert.equal(saved.metrics.systemKw, active.systemKw);
+      }
+    }
+  }
+});
 
 function buildPanel(overrides: Record<string, unknown> = {}) {
   return {
@@ -151,7 +183,7 @@ test("changed equipment keeps the selected count and metrics aligned", () => {
 
   assert.equal(rebuilt.panelCount, 10);
   assert.equal(rebuilt.metrics.panelCount, 10);
-  assert.equal(rebuilt.metrics.annualKwh, 6_970);
+  assert.equal(rebuilt.metrics.annualKwh, 5_925); // 6,970 DC kWh at 85%, rounded once
   assert.equal(rebuilt.metrics.systemKw, 4.1);
   assert.equal(rebuilt.renderedPanelCount, 10);
   assert.equal(rebuilt.roofAnalysis.panelWidthMeters, dimensions.widthMeters);
@@ -168,7 +200,7 @@ test("normalization derives missing metrics from the persisted roof model", () =
   assert.ok(normalized);
   assert.equal(normalized.panelCount, 10);
   assert.equal(normalized.metrics.panelCount, 10);
-  assert.equal(normalized.metrics.annualKwh, 6_800);
+  assert.equal(normalized.metrics.annualKwh, 5_780);
   assert.equal(normalized.metrics.annualSavings, snapshot.metrics.annualSavings);
   assert.equal(normalized.metrics.monthlySavings, snapshot.metrics.monthlySavings);
   assert.equal(normalized.metrics.systemKw, 4);
@@ -183,10 +215,40 @@ test("normalization derives missing metrics from the persisted roof model", () =
   const normalizedMalformed = normalizeSolarReportSnapshot(malformedMetrics);
 
   assert.ok(normalizedMalformed);
-  assert.equal(normalizedMalformed.metrics.annualKwh, 6_800);
+  assert.equal(normalizedMalformed.metrics.annualKwh, 5_780);
   assert.equal(normalizedMalformed.metrics.annualSavings, snapshot.metrics.annualSavings);
   assert.equal(normalizedMalformed.metrics.monthlySavings, snapshot.metrics.monthlySavings);
   assert.equal(normalizedMalformed.metrics.systemKw, 4);
+});
+
+test("reading an existing report keeps its originally recorded production and savings", () => {
+  const snapshot = buildSnapshotFixture();
+  snapshot.metrics.annualKwh = 6_800;
+  snapshot.metrics.annualSavings = 648;
+  const restored = normalizeSolarReportSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.equal(restored?.metrics.annualKwh, 6_800);
+  assert.equal(restored?.metrics.annualSavings, 648);
+  assert.equal(restored?.estimateBasis, undefined);
+});
+
+test("saved rate assumptions survive a round trip and are replaced on a trusted rebuild", () => {
+  const trusted = rebuildTrustedSolarReportSnapshot(buildSnapshotFixture(), {
+    selectedPanel: SOLAR_PANELS[0], installedCostPerWatt: 2.37, batteryCost: 8850,
+  });
+  assert.deepEqual(trusted.estimateBasis, {
+    acFactor: 0.85, retail: 0.155, fixed: 14, directShare: 0.4, exportRate: 0.05554,
+    utilityEscalation: 0.03, installedCostPerWatt: 2.37, batteryCost: 8850, marketDate: "2026-12-18",
+  });
+  const previous = { ...trusted, estimateBasis: { ...trusted.estimateBasis!, retail: 0.17, exportRate: 0.03 } };
+  const read = normalizeSolarReportSnapshot(JSON.parse(JSON.stringify(previous)));
+  assert.deepEqual(read?.estimateBasis, previous.estimateBasis);
+  assert.equal(rebuildTrustedSolarReportSnapshot(previous).estimateBasis?.retail, 0.155);
+  assert.equal(normalizeSolarReportSnapshot({
+    ...trusted, estimateBasis: { ...previous.estimateBasis, marketDate: "not recorded" },
+  })?.estimateBasis, undefined);
+  assert.equal(normalizeSolarReportSnapshot({
+    ...trusted, estimateBasis: { ...previous.estimateBasis, retail: -1 },
+  })?.estimateBasis, undefined);
 });
 
 test("normalization clamps out-of-bounds duplicated panel counts", () => {
@@ -204,7 +266,7 @@ test("normalization clamps out-of-bounds duplicated panel counts", () => {
   assert.equal(normalized.panelCount, 20);
   assert.equal(normalized.metrics.panelCount, 20);
   assert.equal(normalized.renderedPanelCount, 20);
-  assert.equal(normalized.metrics.annualKwh, 13_600);
+  assert.equal(normalized.metrics.annualKwh, 11_560);
 });
 
 test("normalization preserves an explicit zero panel count", () => {

@@ -1,9 +1,12 @@
 import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { selectCohesiveSolarPanels } from "@/lib/panel-layout";
 
+type EnergyModel = Pick<RoofAnalysis, "solarPanels" | "solarPanelConfigs" | "panelWidthMeters" | "panelHeightMeters">
+  & Partial<Pick<RoofAnalysis, "panelCount" | "annualKwh">>;
+
 /** Use the same physical cohort as the 3D view, not a nearby full-system config. */
 export function getSelectedPanelEnergy(
-  analysis: RoofAnalysis,
+  analysis: EnergyModel,
   panelCount: number,
   dimensions = { widthMeters: analysis.panelWidthMeters, heightMeters: analysis.panelHeightMeters }
 ) {
@@ -34,7 +37,7 @@ export function getSelectedPanelEnergy(
     return lowEnergy + (upper.yearlyEnergyDcKwh - lowEnergy) *
       (count - lowCount) / (upper.panelsCount - lowCount);
   }
-  const reference = lower ?? { panelsCount: analysis.panelCount, yearlyEnergyDcKwh: analysis.annualKwh };
+  const reference = lower ?? { panelsCount: analysis.panelCount ?? 0, yearlyEnergyDcKwh: analysis.annualKwh ?? 0 };
   return reference.panelsCount > 0 && Number.isFinite(reference.yearlyEnergyDcKwh)
     ? Math.max(0, reference.yearlyEnergyDcKwh / reference.panelsCount * count)
     : 0;

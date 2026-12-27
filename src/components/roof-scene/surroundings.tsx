@@ -34,8 +34,13 @@ export function Surroundings({ context }: { context: RoofContext }) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
+  }, [trees]);
+
+  // The shadow map is static, including when the last tree is removed.
+  useLayoutEffect(() => {
     refreshShadows();
-  }, [trees, refreshShadows]);
+    return refreshShadows;
+  }, [trees, buildings, refreshShadows]);
 
   return (
     <group>

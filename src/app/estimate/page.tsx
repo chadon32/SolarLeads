@@ -17,22 +17,15 @@ export const metadata: Metadata = {
 };
 
 type EstimatePageProps = {
-  searchParams?: Promise<{
-    address?: string;
-    addBattery?: string;
-    app?: string;
-    battery?: string;
-    bill?: string;
-    inverter?: string;
-    lat?: string;
-    lng?: string;
-    panel?: string;
-    panels?: string;
-  }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
 export default async function EstimatePage({ searchParams }: EstimatePageProps) {
-  const params = await searchParams;
+  const params = Object.fromEntries(
+    Object.entries((await searchParams) ?? {}).map(([key, value]) => [
+      key, Array.isArray(value) ? value[0] : value,
+    ] as const)
+  );
   const initialAddress = params?.address?.trim() ?? "";
   const nativeApp = params?.app === "ios";
   const initialMonthlyBill = parseBoundedInteger(params?.bill, 1, MAX_MONTHLY_BILL) ?? 200;
@@ -74,6 +67,7 @@ function parseBoundedInteger(
 }
 
 function parseCoordinate(value: string | undefined, minimum: number, maximum: number) {
+  if (!value?.trim()) return undefined;
   const parsed = Number(value);
 
   if (!Number.isFinite(parsed) || parsed < minimum || parsed > maximum) {

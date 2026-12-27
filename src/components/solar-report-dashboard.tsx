@@ -1,14 +1,18 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
 import {
   type KeyboardEvent,
   type ReactNode,
   useMemo,
-  useRef,
   useState,
 } from "react";
+import { PanelComparison } from "@/components/panel-comparison";
+import { LoanOfferCheck } from "@/components/loan-offer-check";
+import { EMPTY_LOAN_OFFER, type LoanOffer } from "@/lib/loan-offer";
+import { ProviderQuoteCheck } from "@/components/provider-quote-check";
+import { evaluateProviderQuote, EMPTY_PROVIDER_QUOTES, type ProviderQuotes } from "@/lib/provider-quote";
 import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { RedactedScenarioShareCard } from "@/components/redacted-scenario-share-card";
 import { InstallerQuoteComparison, ScenarioComparison } from "@/components/estimate-planning-tools";
@@ -18,8 +22,11 @@ import { InstallerVisitAgenda, type VisitCalendarDraft } from "@/components/inst
 import type { VisitTopicId } from "@/lib/site-visit-questions";
 import { EMPTY_VISIT } from "@/lib/site-visit-calendar";
 import { billOptionsIncluding } from "@/lib/monthly-bill-options";
-import { BillAverageCalculator } from "@/components/bill-average-calculator";
+import { BillAverageCalculator, ExactBillEditor } from "@/components/bill-average-calculator";
 import { AnnualUsageMatch, type UsageMatchDraft } from "@/components/annual-usage-match";
+import { SolarBillBreakdown } from "@/components/solar-bill-breakdown";
+import { DEFAULT_UTILITY_INPUTS } from "@/lib/utility-comparison";
+import { AC_OUTPUT_FACTOR, AC_OUTPUT_SOURCE } from "@/lib/solar-production";
 import { BatteryRuntimePlanner } from "@/components/battery-runtime-planner";
 import { DEFAULT_BACKUP_SCENARIO, estimateBatteryRuntime, runtimeLabel, type BackupScenario } from "@/lib/battery-runtime";
 import {
@@ -35,6 +42,7 @@ import {
   ARIZONA_EXPORT_CREDIT_SOURCE,
   ARIZONA_FIXED_MONTHLY_CHARGE,
   ARIZONA_INSTALLED_COST_MARKET,
+  ARIZONA_RATE_SOURCE,
   SOLAR_SELF_CONSUMPTION_SHARE,
 } from "@/lib/solar-assumptions";
 import { buildActiveSolarEstimate, getActiveEstimateMetrics } from "@/lib/active-solar-estimate";
@@ -47,22 +55,27 @@ import {
   calculateArizonaStateSolarCredit,
   calculateFederalResidentialSolarCredit,
   calculateTwentyYearSolarCosts,
+  DEFAULT_UTILITY_ESCALATION,
   getFederalResidentialSolarCreditRate,
 } from "@/lib/financial-model";
+import {
+  calculateLoanScenario,
+  compareCashPrices,
+  DEFAULT_LOAN_TERMS,
+  type LoanTerms,
+} from "@/lib/financing-comparison";
 import {
   detectArizonaUtility,
   getInverterOption,
   getPanelAreaM2,
   getPanelById,
-  getPanelFit,
+  getPanelDimensionsMeters,
   getRoofShadeRiskLabel,
-  getTierLabel,
   INVERTER_OPTIONS,
-  SOLAR_PANELS,
   type InverterType,
-  type PanelFit,
   type SolarPanel,
 } from "@/lib/solarPanels";
+import { getRoofOutput } from "@/lib/roof-output";
 
 type SolarReportDashboardProps = {
   activeTab?: DetailTab;
@@ -73,7 +86,7 @@ type SolarReportDashboardProps = {
   onPanelCountChange?: (count: number) => void;
   monthlyBill?: number;
   onSelectedInverterTypeChange?: (inverterType: InverterType) => void;
-  onSelectedPanelIdChange?: (panelId: string) => void;
+  onSelectedPanelIdChange?: (panelId: string, count?: number) => void;
   onAddBatteryChange?: (addBattery: boolean) => void;
   onBatteryOptionChange?: (batteryOption: string) => void;
   onMonthlyBillChange?: (monthlyBill: number) => void;
@@ -97,9 +110,6 @@ type MetricSource =
   | "illustrative"
   | "estimated";
 
-const DEFAULT_LOAN_RATE = 6.49;
-const DEFAULT_LOAN_TERM_YEARS = 20;
-
 const detailTabs: Array<{ id: DetailTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "roof", label: "Roof & shade" },
@@ -113,7 +123,7 @@ const detailTabs: Array<{ id: DetailTab; label: string }> = [
 
 const financingCopy: Record<FinancingMode, string> = {
   buy:
-    "Pay for the system up front and keep the long-term savings. Buying can work well for homeowners who want the cleanest path to ownership.",
+    "Pay for the system up front. Compare your cash price with the electric bills it could offset over 20 years.",
   lease:
     "Use solar with a third-party owner handling system costs. A lease or PPA may reduce upfront cost, though long-term savings can be lower.",
   loan:
@@ -144,11 +154,15 @@ export function SolarReportDashboard({
   const monthlyBill = externalMonthlyBill;
   const [internalActiveTab, setInternalActiveTab] = useState<DetailTab>("overview");
   const [financingMode, setFinancingMode] = useState<FinancingMode>("loan");
+  const [loanTerms, setLoanTerms] = useState(DEFAULT_LOAN_TERMS);
+  const [loanOffer, setLoanOffer] = useState(EMPTY_LOAN_OFFER);
+  const [leaseQuote, setLeaseQuote] = useState(EMPTY_PROVIDER_QUOTES);
   const [baseline, setBaseline] = useState<EstimateSnapshot | null>(null);
   const [cashQuote, setCashQuote] = useState<CashQuoteDraft>({ price: "", size: "" });
   const [secondCashQuote, setSecondCashQuote] = useState<CashQuoteDraft | null>(null);
   const [backupScenario, setBackupScenario] = useState(DEFAULT_BACKUP_SCENARIO);
   const [usageMatch, setUsageMatch] = useState<UsageMatchDraft>({ usage: "" });
+  const [utilityInputs, setUtilityInputs] = useState(DEFAULT_UTILITY_INPUTS);
   const [visitTopics, setVisitTopics] = useState<VisitTopicId[]>([]);
   const [visitSchedule, setVisitSchedule] = useState<VisitCalendarDraft>(EMPTY_VISIT);
   const [selectedAdvisorQuestion, setSelectedAdvisorQuestion] = useState(0);
@@ -165,7 +179,6 @@ export function SolarReportDashboard({
       buildDashboardValues(
         analysis,
         monthlyBill,
-        financingMode,
         activePanelCount,
         selectedPanel,
         selectedInverter.costAdderPerWatt,
@@ -174,7 +187,6 @@ export function SolarReportDashboard({
     [
       activePanelCount,
       analysis,
-      financingMode,
       monthlyBill,
       selectedInverter.costAdderPerWatt,
       selectedBattery,
@@ -219,10 +231,10 @@ export function SolarReportDashboard({
     setActiveTab(nextTab);
     document.getElementById(`report-tab-${nextTab}`)?.focus();
   };
-  const openSendReport = () => {
-    setActiveTab("send");
+  const openSection = (tab: DetailTab) => {
+    setActiveTab(tab);
     window.requestAnimationFrame(() => {
-      document.getElementById("report-tab-send")?.focus({ preventScroll: true });
+      document.getElementById(`report-tab-${tab}`)?.focus({ preventScroll: true });
       document
         .getElementById("report-dashboard")
         ?.scrollIntoView({ behavior: "instant", block: "start" });
@@ -275,7 +287,7 @@ export function SolarReportDashboard({
               </div>
               <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-sky-200/40 px-4 text-sm font-semibold text-ink hover:border-sky-200"
                 onClick={() => {
-                  openSendReport();
+                  openSection("send");
                   try {
                     trackEvent("installer_review_cta_opened", { placement: activeTab });
                   } catch { /* The form remains usable when analytics is unavailable. */ }
@@ -285,7 +297,7 @@ export function SolarReportDashboard({
           {activeTab === "overview" ? (
             <ReportOverviewTab
               analysis={analysis}
-              onSendReport={openSendReport}
+              onOpenSection={openSection}
               onSelectQuestion={setSelectedAdvisorQuestion}
               selectedQuestion={selectedAdvisorQuestion}
               values={values}
@@ -297,7 +309,7 @@ export function SolarReportDashboard({
               analysis={analysis}
               values={values}
             >
-              <InstallerVisitAgenda selected={visitTopics} onChange={setVisitTopics} schedule={visitSchedule} onSchedule={setVisitSchedule} onReviewOptions={renderReportForm ? openSendReport : undefined} />
+              <InstallerVisitAgenda selected={visitTopics} onChange={setVisitTopics} schedule={visitSchedule} onSchedule={setVisitSchedule} onReviewOptions={renderReportForm ? () => openSection("send") : undefined} />
             </RoofShadeTab>
           ) : null}
           {activeTab === "panels" ? (
@@ -325,12 +337,15 @@ export function SolarReportDashboard({
               onMonthlyBillChange={onMonthlyBillChange}
               values={values}
             >
+              <SolarBillBreakdown annualKwh={values.annualKwh} monthlyBill={monthlyBill}
+                inputs={utilityInputs} onChange={setUtilityInputs} />
               <AnnualUsageMatch analysis={analysis} panel={selectedPanel} currentCount={values.panelCount}
-                currentDc={values.annualKwh} maxCount={values.maxPanelCount} draft={usageMatch} onDraft={setUsageMatch}
+                currentAc={values.annualKwh} maxCount={values.maxPanelCount} draft={usageMatch} onDraft={setUsageMatch}
                 onApply={onPanelCountChange} />
               <ScenarioComparison
                 baseline={baseline}
                 onPin={setBaseline}
+                onReview={renderReportForm ? () => openSection("send") : undefined}
                 onApply={onApplySetup}
                 current={{
                   panelId: selectedPanel.id, inverterType: selectedInverter.id, batteryId: selectedBattery?.id ?? null,
@@ -346,6 +361,12 @@ export function SolarReportDashboard({
           {activeTab === "financing" ? (
             <FinancingTab
               financingMode={financingMode}
+              loanTerms={loanTerms}
+              onLoanChange={setLoanTerms}
+              loanOffer={loanOffer}
+              onOfferChange={setLoanOffer}
+              leaseQuote={leaseQuote}
+              onLeaseChange={setLeaseQuote}
               onFinancingModeChange={setFinancingMode}
               values={values}
             >
@@ -360,17 +381,6 @@ export function SolarReportDashboard({
     </section>
   );
 }
-
-type PanelSortKey =
-  | "brand"
-  | "model"
-  | "watts"
-  | "efficiency"
-  | "installedCostPerWatt"
-  | "warranty_years"
-  | "azHeatLoss"
-  | "netCost"
-  | "paybackYears";
 
 function PanelsTab({
   addBattery,
@@ -392,158 +402,25 @@ function PanelsTab({
   monthlyBill: number;
   children: ReactNode;
   onSelectedInverterTypeChange?: (inverterType: InverterType) => void;
-  onSelectedPanelIdChange?: (panelId: string) => void;
+  onSelectedPanelIdChange?: (panelId: string, count?: number) => void;
   selectedInverterType: InverterType;
   selectedPanelId: string;
   values: DashboardValues;
 }) {
-  const [showComparison, setShowComparison] = useState(true);
-  const panelHeading = useRef<HTMLHeadingElement>(null);
-  const [sortKey, setSortKey] = useState<PanelSortKey>("paybackYears");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const selectedInverter = getInverterOption(selectedInverterType);
-
-  const panelFitsById = useMemo(
-    () =>
-      SOLAR_PANELS.reduce<Record<string, PanelFit>>((fits, panel) => {
-        fits[panel.id] = getPanelFit(panel, {
-          roofData: analysis,
-          monthlyBill,
-          selectedPanelCount: values.panelCount,
-          inverterCostAdderPerWatt: selectedInverter.costAdderPerWatt,
-        });
-        return fits;
-      }, {}),
-    [analysis, monthlyBill, selectedInverter.costAdderPerWatt, values.panelCount]
-  );
-
-  const panelFits = useMemo(
-    () =>
-      SOLAR_PANELS.map((panel) => ({
-        fit: panelFitsById[panel.id],
-        panel,
-      })).filter((item): item is { panel: SolarPanel; fit: PanelFit } => Boolean(item.fit)),
-    [panelFitsById]
-  );
-  const selectedPanel = getPanelById(selectedPanelId);
   const selectedBattery = addBattery ? getBatteryById(batteryOption) : null;
-  const selectedFit = values.selectedPanelFit;
-  const utility = detectArizonaUtility(address);
-  const federalCredit = calculateFederalResidentialSolarCredit(
-    selectedFit.systemCost + (selectedBattery?.cost ?? 0)
-  );
-  const stateCredit = calculateArizonaStateSolarCredit(selectedFit.systemCost);
-  const sortedFits = [...panelFits].sort((left, right) => {
-    const direction = sortDirection === "asc" ? 1 : -1;
-
-    if (sortKey === "brand") {
-      return left.panel.brand.localeCompare(right.panel.brand) * direction;
-    }
-
-    if (sortKey === "model") {
-      return left.panel.model.localeCompare(right.panel.model) * direction;
-    }
-
-    if (sortKey === "paybackYears") {
-      return (left.fit.paybackYears - right.fit.paybackYears) * direction;
-    }
-
-    if (sortKey === "netCost") {
-      return (left.fit.netCost - right.fit.netCost) * direction;
-    }
-
-    if (sortKey === "azHeatLoss") {
-      return (
-        Number.parseFloat(left.fit.azHeatLoss) -
-        Number.parseFloat(right.fit.azHeatLoss)
-      ) * direction;
-    }
-
-    const leftValue =
-      sortKey in left.panel ? Number(left.panel[sortKey as keyof SolarPanel]) : 0;
-    const rightValue =
-      sortKey in right.panel ? Number(right.panel[sortKey as keyof SolarPanel]) : 0;
-    return (rightValue - leftValue) * direction;
-  });
-
-  const bestAlternatives = sortedFits
-    .filter(({ panel }) => panel.id !== selectedPanel.id)
-    .slice(0, 3);
 
   return (
-    <section id="panel-selection" className="grid gap-4 scroll-mt-24">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-xs font-semibold text-sky-100/82">
-            Panel selection
-          </p>
-          <h3 ref={panelHeading} tabIndex={-1} className="mt-2 text-xl font-semibold tracking-tight text-ink">
-            Recommended panel for this roof
-          </h3>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-ink-muted">
-            We show the current panel first, then a few alternatives. Open the
-            comparison table only if you want the full equipment catalog.
-          </p>
-          <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-dim">
-            Manufacturer specifications are model-specific. Installed costs use
-            the Arizona market average of ${ARIZONA_INSTALLED_COST_MARKET.averagePerWatt.toFixed(2)}/W
-            as of {ARIZONA_INSTALLED_COST_MARKET.asOf}; actual equipment pricing,
-            availability, labor, and financing require an installer quote.
-          </p>
-          <a href="#rooftop-analysis" className="inline-flex min-h-11 items-center text-sm font-semibold text-sky-100 underline underline-offset-4">
-            View this layout on the roof
-          </a>
-        </div>
-        <SourceBadge source="modeled" />
-      </div>
-
-      {panelFits.length ? (
-        <div className="grid items-stretch gap-3 lg:grid-cols-[1.1fr_0.9fr]">
-          <PanelOptionCard
-            fit={selectedFit}
-            isSelected
-            onSelect={() => undefined}
-            panel={selectedPanel}
-            variant="featured"
-          />
-          <div className="grid gap-3">
-            <div className="rounded-card border border-white/10 bg-black/18 p-4">
-              <p className="text-sm font-semibold text-ink">Why this panel?</p>
-              <p className="mt-2 text-sm leading-6 text-ink-dim">
-                {selectedPanel.brand} {selectedPanel.model} balances output,
-                roof fit, Arizona heat performance, and modeled payback for the
-                current monthly bill.
-              </p>
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <MiniReadout label="Wattage" source="manufacturer" value={`${selectedPanel.watts}W`} />
-                <MiniReadout label="Efficiency" source="manufacturer" value={`${selectedPanel.efficiency}%`} />
-                <MiniReadout label="Product warranty" source="manufacturer" value={`${selectedPanel.warranty_years} yrs`} />
-                <MiniReadout label="Modeled payback" source="modeled" value={`${selectedFit.paybackYears.toFixed(1)} yrs`} />
-              </div>
-            </div>
-            {bestAlternatives.map(({ fit, panel }) => (
-              <PanelOptionCard
-                key={panel.id}
-                fit={fit}
-                isSelected={false}
-                onSelect={() => {
-                  onSelectedPanelIdChange?.(panel.id);
-                  // The chosen alternative moves into the featured card; keep the viewport in this section.
-                  window.requestAnimationFrame(() => panelHeading.current?.focus({ preventScroll: true }));
-                }}
-                panel={panel}
-              />
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <PanelOptionSkeleton key={index} />
-          ))}
-        </div>
-      )}
-
+    <section id="panel-selection" className="grid min-w-0 scroll-mt-24 gap-4">
+      <PanelComparison
+        analysis={analysis}
+        batteryCost={selectedBattery?.cost ?? 0}
+        inverterCostAdderPerWatt={selectedInverter.costAdderPerWatt}
+        monthlyBill={monthlyBill}
+        onSelect={onSelectedPanelIdChange}
+        panelCount={values.panelCount}
+        selectedPanel={getPanelById(selectedPanelId)}
+      />
       <InverterSelector
         annualSunlightHours={analysis.annualSunlightHours}
         selectedInverterType={selectedInverterType}
@@ -554,205 +431,11 @@ function PanelsTab({
       {children}
 
       <IncentivesSection
-        federalCredit={federalCredit}
-        stateCredit={stateCredit}
-        utility={utility}
+        federalCredit={values.taxCredit}
+        stateCredit={calculateArizonaStateSolarCredit(values.selectedPanelFit.systemCost)}
+        utility={detectArizonaUtility(address)}
       />
-
-      <div className="overflow-hidden rounded-card border border-white/10 bg-black/18 p-4">
-        <button
-          type="button"
-          onClick={() => setShowComparison((current) => !current)}
-          className="flex w-full items-center justify-between gap-3 text-left"
-        >
-          <span>
-            <span className="block text-sm font-semibold text-ink">
-              {showComparison ? "Hide comparison" : "Compare all panels"}
-            </span>
-            <span className="mt-1 block text-xs text-ink-muted">
-              Sorted by payback by default.
-            </span>
-          </span>
-          <span className="rounded-full border border-white/10 px-3 py-1 text-xs font-semibold text-ink-muted">
-            {showComparison ? "Hide" : "Show"}
-          </span>
-        </button>
-        <div
-          className={`grid transition-[grid-template-rows,opacity] duration-300 ${
-            showComparison ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-          }`}
-        >
-          <div className="overflow-hidden">
-            <PanelComparisonTable
-              fits={sortedFits}
-              onSortKeyChange={(nextKey) => {
-                if (nextKey === sortKey) {
-                  setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
-                } else {
-                  setSortKey(nextKey);
-                  setSortDirection("asc");
-                }
-              }}
-              selectedPanelId={selectedPanel.id}
-              sortDirection={sortDirection}
-              sortKey={sortKey}
-            />
-          </div>
-        </div>
-      </div>
     </section>
-  );
-}
-
-function PanelOptionCard({
-  fit,
-  isSelected,
-  onSelect,
-  panel,
-  variant = "compact",
-}: {
-  fit: PanelFit;
-  isSelected: boolean;
-  onSelect: () => void;
-  panel: SolarPanel;
-  variant?: "compact" | "featured";
-}) {
-  const isFeatured = variant === "featured";
-
-  return (
-    <article
-      className={`relative flex h-full flex-col overflow-hidden rounded-card border p-4 transition ${
-        isSelected
-          ? "border-sky-300 bg-raised"
-          : "border-ridge bg-night/40"
-      } ${isFeatured ? "min-h-[25rem]" : "min-h-[18rem]"}`}
-    >
-      <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
-        {isSelected ? (
-          <span className="rounded-full bg-sky-200 px-2 py-1 text-xs font-black text-slate-950">
-            Selected
-          </span>
-        ) : null}
-        {fit.recommended ? (
-          <span className="rounded-full bg-emerald-300 px-2 py-1 text-xs font-black text-slate-950">
-            Recommended
-          </span>
-        ) : null}
-        {!fit.fits ? (
-          <span className="rounded-full bg-slate-500/70 px-2 py-1 text-xs font-black text-ink">
-            Roof too small
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex items-start justify-between gap-3 pr-24">
-        <div className="min-w-0">
-          <p className="text-sm font-bold text-ink">{panel.brand}</p>
-          <h4 className="mt-1 line-clamp-2 text-base font-semibold text-ink">
-            {panel.model}
-          </h4>
-          <p className="mt-1 line-clamp-2 text-xs leading-5 text-ink-dim">{panel.bestFor}</p>
-          <a
-            href={panel.specSourceUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1 inline-flex text-xs font-medium text-sky-100/70 underline decoration-sky-100/25 underline-offset-2 hover:text-sky-100"
-          >
-            Manufacturer specifications
-          </a>
-        </div>
-        <span className={`shrink-0 rounded-full border px-2 py-1 text-xs font-bold ${getTierBadgeClass(panel.tier)}`}>
-          {getTierLabel(panel.tier)}
-        </span>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-        <PanelSpec label="Wattage" value={`${panel.watts}W`} />
-        <PanelSpec label="Efficiency" value={`${panel.efficiency}%`} />
-        <PanelSpec label="Warranty" value={`${panel.warranty_years} yrs`} />
-        <PanelSpec label="Type" value={panel.type} />
-      </div>
-
-      {isFeatured ? (
-      <div className="mt-4 rounded-card border border-amber-200/14 bg-amber-200/[0.06] p-3">
-        <p className="text-xs font-semibold text-amber-100">
-          {fit.azHeatLoss}
-        </p>
-        <p className="mt-1 text-xs leading-5 text-ink-muted">
-          Temperature coefficient: {panel.tempCoefficient}% / C.
-        </p>
-      </div>
-      ) : null}
-
-      <div className="mt-auto grid gap-1.5 pt-4 text-xs text-ink-dim">
-        <PanelFinancialRow label="System size" value={`${fit.systemKw.toFixed(1)} kW`} />
-        <PanelFinancialRow label="Current layout" value={`${fit.maxPanelsFit} panels`} />
-        {isFeatured ? (
-          <PanelFinancialRow label="Total cost" value={formatMoney(fit.systemCost)} />
-        ) : null}
-        <PanelFinancialRow label="Estimated net cost" value={formatMoney(fit.netCost)} />
-        <PanelFinancialRow label="Est. payback" value={`${fit.paybackYears.toFixed(1)} years`} />
-        <PanelFinancialRow label="Annual savings" value={formatMoney(fit.annualSavings)} />
-      </div>
-
-      <button
-        type="button"
-        onClick={onSelect}
-        disabled={!fit.fits}
-        className={`mt-4 min-h-11 w-full rounded-full px-4 py-3 text-sm font-semibold transition ${
-          isSelected
-            ? "bg-white text-slate-950"
-            : "border border-white/10 bg-white/[0.06] text-ink hover:bg-white/[0.1]"
-        } disabled:cursor-not-allowed disabled:opacity-50`}
-      >
-        {isSelected ? "Selected panel" : "Select this panel"}
-      </button>
-    </article>
-  );
-}
-
-function PanelOptionSkeleton() {
-  return (
-    <div className="min-h-[18rem] animate-pulse rounded-card border border-white/10 bg-black/18 p-4">
-      <div className="h-4 w-20 rounded-full bg-white/10" />
-      <div className="mt-4 h-6 w-4/5 rounded-full bg-white/10" />
-      <div className="mt-2 h-4 w-3/5 rounded-full bg-white/10" />
-      <div className="mt-6 grid grid-cols-2 gap-2">
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div key={index} className="h-16 rounded-card bg-white/8" />
-        ))}
-      </div>
-      <div className="mt-6 h-20 rounded-card bg-amber-200/10" />
-      <div className="mt-6 grid gap-2">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div key={index} className="h-5 rounded-full bg-white/8" />
-        ))}
-      </div>
-      <div className="mt-6 h-11 rounded-full bg-white/10" />
-    </div>
-  );
-}
-
-function getTierBadgeClass(tier: SolarPanel["tier"]) {
-  if (tier === "premium") {
-    return "border-indigo-200/18 bg-indigo-300/14 text-indigo-100";
-  }
-
-  if (tier === "value") {
-    return "border-emerald-200/18 bg-emerald-300/14 text-emerald-100";
-  }
-
-  return "border-sky-200/18 bg-sky-300/14 text-sky-100";
-}
-
-function PanelSpec({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 overflow-hidden rounded-card border border-white/8 bg-black/20 p-2">
-      <p className="text-xs font-semibold text-ink-muted">
-        {label}
-      </p>
-      <p className="mt-1 truncate font-semibold text-ink">{value}</p>
-    </div>
   );
 }
 
@@ -1052,97 +735,17 @@ function IncentiveCard({
   );
 }
 
-function PanelComparisonTable({
-  fits,
-  onSortKeyChange,
-  selectedPanelId,
-  sortDirection,
-  sortKey,
-}: {
-  fits: Array<{ panel: SolarPanel; fit: PanelFit }>;
-  onSortKeyChange: (key: PanelSortKey) => void;
-  selectedPanelId: string;
-  sortDirection: "asc" | "desc";
-  sortKey: PanelSortKey;
-}) {
-  const headers: Array<{ key: PanelSortKey; label: string }> = [
-    { key: "brand", label: "Brand" },
-    { key: "model", label: "Model" },
-    { key: "watts", label: "Watts" },
-    { key: "installedCostPerWatt", label: "AZ installed est. $/W" },
-    { key: "efficiency", label: "Efficiency" },
-    { key: "warranty_years", label: "Warranty" },
-    { key: "azHeatLoss", label: "AZ Heat Loss" },
-    { key: "netCost", label: "Net Cost" },
-    { key: "paybackYears", label: "Modeled payback" },
-  ];
-
-  return (
-    <div className="mt-4 overflow-x-auto rounded-card border border-white/10">
-      <table className="min-w-[62rem] w-full text-left text-xs">
-        <thead className="bg-white/[0.05] text-ink-dim">
-          <tr>
-            {headers.map((header) => (
-              <th key={header.key} className="px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => onSortKeyChange(header.key)}
-                  className={`font-semibold ${
-                    sortKey === header.key ? "text-sky-100" : ""
-                  }`}
-                >
-                  {header.label}
-                  {sortKey === header.key
-                    ? sortDirection === "asc"
-                      ?" asc"
-                      :" desc"
-                    : ""}
-                </button>
-              </th>
-            ))}
-            <th className="px-3 py-2 font-semibold">
-              Panels
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {fits.map(({ fit, panel }) => (
-            <tr
-              key={panel.id}
-              className={`border-t border-white/8 text-ink-muted ${
-                panel.id === selectedPanelId ? "bg-sky-200/[0.08]" : ""
-              }`}
-            >
-              <td className="px-3 py-2 font-semibold text-ink">{panel.brand}</td>
-              <td className="px-3 py-2">{panel.model}</td>
-              <td className="px-3 py-2">{panel.watts}W</td>
-              <td className="px-3 py-2">
-                ${panel.installedCostPerWatt.toFixed(2)}
-              </td>
-              <td className="px-3 py-2">{panel.efficiency}%</td>
-              <td className="px-3 py-2">{panel.warranty_years} yrs</td>
-              <td className="px-3 py-2">{fit.azHeatLoss}</td>
-              <td className="px-3 py-2">{formatMoney(fit.netCost)}</td>
-              <td className="px-3 py-2">{fit.paybackYears.toFixed(1)} yrs</td>
-              <td className="px-3 py-2">{fit.maxPanelsFit}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 function ReportOverviewTab({
   analysis,
   onSelectQuestion,
-  onSendReport,
+  onOpenSection,
   selectedQuestion,
   values,
 }: {
   analysis: RoofAnalysis;
   onSelectQuestion: (index: number) => void;
-  onSendReport: () => void;
+  onOpenSection: (tab: DetailTab) => void;
   selectedQuestion: number;
   values: DashboardValues;
 }) {
@@ -1155,7 +758,27 @@ function ReportOverviewTab({
         <h3 id="overview-meaning-heading" className="text-lg font-semibold text-ink">
           What this means for your home
         </h3>
-        <p className="mt-2 text-[0.9375rem] leading-7 text-ink-muted">{advisor.summary}</p>
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <strong className="text-3xl font-semibold tabular-nums tracking-tight text-sun">{formatMoney(values.monthlySavings)}</strong>
+          <span className="text-sm font-medium text-ink">estimated monthly bill savings</span>
+        </div>
+        <p className="mt-2 text-[0.9375rem] leading-6 text-ink-muted">
+          Your utility bill could go from <strong className="text-ink">{formatMoney(values.monthlyBill)}</strong> to{" "}
+          <strong className="text-ink">{formatMoney(values.billWithSolar)}</strong> a month on average, before system payments.
+          {analysis.solarPanels.length >= values.panelCount && values.panelCount > 0
+            ? ` The model uses ${values.panelCount} accepted panel ${values.panelCount === 1 ? "location" : "locations"}`
+            : ` The ${values.panelCount}-panel estimate uses the available roof area`} for
+          {" "}{formatNumber(values.annualKwh)} kWh of usable electricity in year one.
+        </p>
+        {values.twentyYearSavings < 0 && (
+          <p className="mt-3 border-l-2 border-sun pl-3 text-sm leading-6 text-amber-100">
+            A lower bill doesn&rsquo;t cover the estimated cash price over 20 years. This layout would cost about{" "}
+            {formatMoney(-values.twentyYearSavings)} more than staying with the utility.
+          </p>
+        )}
+        <button type="button" className="btn btn-quiet mt-2 gap-2" onClick={() => onOpenSection("savings")}>
+          See how the bill changes <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
 
         <div className="mt-5 border-t border-ridge pt-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -1217,17 +840,21 @@ function ReportOverviewTab({
           <dl className="mt-2 divide-y divide-ridge">
             <OverviewStat
               label={values.twentyYearSavings < 0 ? "20-year net loss" : "20-year savings"}
-              value={formatMoney(values.twentyYearSavings)}
+              value={formatMoney(Math.abs(values.twentyYearSavings))}
               note="Utility costs minus solar costs over 20 years. It isn't the yearly savings times 20."
             />
-            <OverviewStat label="Electricity use covered by solar" value={`${values.energyOffsetPct}%`} />
+            <OverviewStat label="Annual energy offset" value={`${values.energyOffsetPct}%`}
+              note="A share of your estimated electricity use, not the percentage off your bill." />
             <OverviewStat
               label="Payback"
               value={formatPaybackYears(values.paybackYears)}
               note="Years until savings cover the system's net cost."
             />
           </dl>
-          <button type="button" onClick={onSendReport} className="btn btn-primary mt-4 w-full">
+          <button type="button" onClick={() => onOpenSection("financing")} className="btn btn-quiet w-full">
+            Compare ways to pay
+          </button>
+          <button type="button" onClick={() => onOpenSection("send")} className="btn btn-primary mt-2 w-full">
             Send my full report
           </button>
         </section>
@@ -1271,6 +898,8 @@ function RoofShadeTab({
   children: ReactNode;
   values: DashboardValues;
 }) {
+  const groups = getRoofOutput(analysis, values.panelCount, values.annualKwh, getPanelDimensionsMeters(values.selectedPanel));
+  const assumedHours = analysis.sunlightHoursEstimated || analysis.source !== "solar-api";
   return (
     <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
       <div className="rounded-card border border-white/10 bg-black/20 p-4">
@@ -1278,15 +907,18 @@ function RoofShadeTab({
           Roof and sunlight model
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <MiniReadout label="Sunlight" source="solar-api" value={`${formatNumber(values.sunlightHours)} hrs`} />
-          <MiniReadout label="Roof area" source="solar-api" value={`${formatNumber(values.usableAreaSqFt)} sq ft`} />
-          <MiniReadout label="Orientation" source="solar-api" value={analysis.roofSegments[0]?.label ?? "Primary"} />
+          <MiniReadout label="Roof area" source="solar-api" value={`${formatNumber(values.roofAreaSqFt)} sq ft`} />
+          <MiniReadout label="Usable roof area" source="solar-api" value={`${formatNumber(values.usableAreaSqFt)} sq ft`} />
+          <MiniReadout label="Orientation" source="solar-api" value={values.orientationLabel} />
+          <MiniReadout label="Average pitch" source="solar-api" value={`${values.averagePitch}°`} />
+          <MiniReadout label={assumedHours ? "Assumed sunlight" : "Peak sun / year"} source={assumedHours ? "estimated" : "solar-api"} value={`${formatNumber(values.sunlightHours)} hrs`} />
           <MiniReadout label="Shade risk" source="estimated" value={capitalize(analysis.shadingRisk)} />
         </div>
         <p className="mt-4 text-sm leading-6 text-ink-dim">
-          Use the map layer toggles above the roof image to view panels, roof
-          planes, and estimated sunlight quality. The heat layer is intentionally
-          subtle so the roof remains readable.
+          Usable area is the portion considered for solar. Orientation is the direction
+          the main roof faces; pitch is its slope. Select a roof section in 3D for details.
+          {assumedHours ? " Sunlight hours are a placeholder, not a site reading." :
+            " Peak sun hours describe the sunniest point, not every panel."}
         </p>
         {children}
       </div>
@@ -1300,7 +932,26 @@ function RoofShadeTab({
         <p className="mt-3 text-sm leading-6 text-ink-dim">
           {advisor.sunlightQuality.summary}
         </p>
-        <div className="mt-4 grid gap-2">
+        {groups.length > 0 ? <section aria-labelledby="roof-output-heading" className="mt-4 border-t border-ridge pt-4">
+          <h3 id="roof-output-heading" className="text-base font-semibold text-ink">Output by roof direction</h3>
+          <p className="mt-1 text-sm text-ink-dim">
+            {formatNumber(values.annualKwh)} kWh estimated in year one across {values.panelCount} {values.panelCount === 1 ? "panel" : "panels"}.
+          </p>
+          <ul className="mt-4 grid gap-4 text-sm tabular-nums">
+            {groups.map(group => (
+              <li key={group.label}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <span className="font-semibold text-ink">{group.label} <span className="font-normal text-ink-dim">({group.panels} {group.panels === 1 ? "panel" : "panels"})</span></span>
+                  <span className="text-sky-100">{formatNumber(group.annualKwh)} kWh ({group.percent || "<1"}%)</span>
+                </div>
+                <div aria-hidden="true" className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+                  <div className="h-full rounded-full bg-sky-300" style={{ width: `${100 * group.annualKwh / values.annualKwh}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs leading-5 text-ink-dim">Each share uses the modeled yield of the selected positions. A bigger share can mean more panels, not better sunlight.</p>
+        </section> : <div className="mt-4 grid gap-2">
           {advisor.sunlightQuality.segments.slice(0, 3).map((segment) => (
             <MiniReadout
               key={segment.label}
@@ -1309,7 +960,7 @@ function RoofShadeTab({
               value={`${segment.score}/100`}
             />
           ))}
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -1353,10 +1004,18 @@ function SavingsTab({
                 ))}
               </select>
             </div>
+          ) : onMonthlyBillChange ? (
+            <ExactBillEditor currentBill={values.monthlyBill} onApply={onMonthlyBillChange} />
           ) : (
             <p className="mt-1 text-sm leading-6 text-ink-dim">
-              Based on a {formatMoney(values.monthlyBill)} average bill. Change it at the top of the page.
+              Based on a {formatMoney(values.monthlyBill)} average bill.
             </p>
+          )}
+          {showBillPicker && onMonthlyBillChange && (
+            <details className="mt-2">
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-sky-200">Enter a different amount</summary>
+              <ExactBillEditor currentBill={values.monthlyBill} onApply={onMonthlyBillChange} />
+            </details>
           )}
           {onMonthlyBillChange && <BillAverageCalculator currentBill={values.monthlyBill} onApply={onMonthlyBillChange} />}
           <BillComparisonCard values={values} />
@@ -1393,17 +1052,21 @@ function HowThisWasCalculated({
   const rows: Array<{ term: string; detail: ReactNode }> = [
     {
       term: "Solar production",
-      detail: `${formatNumber(values.annualKwh)} kWh per year from ${values.panelCount} panels`,
+      detail: <>{formatNumber(values.annualKwh)} kWh per year from {values.panelCount} panels.
+        {" "}We use {AC_OUTPUT_FACTOR * 100}% of panel output for usable electricity, following the{" "}
+        <a className="text-sky-200 underline underline-offset-4" href={AC_OUTPUT_SOURCE} target="_blank" rel="noreferrer">US Solar API method</a>.</>,
     },
     {
       term: "Electricity price",
-      detail: `$${ARIZONA_AVG_RATE_PER_KWH.toFixed(3)} per kWh, the Arizona residential average`,
+      detail: <>${ARIZONA_AVG_RATE_PER_KWH.toFixed(3)} per kWh, rounded from the{" "}
+        <a className="text-sky-200 underline underline-offset-4" href={ARIZONA_RATE_SOURCE.url}
+          target="_blank" rel="noreferrer">{ARIZONA_RATE_SOURCE.label}</a>.</>,
     },
     {
       term: "Power sent to the grid",
       detail: (
         <>
-          Credited at ${ARIZONA_EXPORT_CREDIT_PER_KWH.toFixed(4)} per kWh (
+          Credited at ${ARIZONA_EXPORT_CREDIT_PER_KWH.toFixed(5)} per kWh (
           <a
             className="text-sky-200 underline decoration-sky-200/40 underline-offset-4 hover:text-ink"
             href={ARIZONA_EXPORT_CREDIT_SOURCE.url}
@@ -1418,15 +1081,15 @@ function HowThisWasCalculated({
     },
     {
       term: "Fixed charge",
-      detail: `$${ARIZONA_FIXED_MONTHLY_CHARGE} a month stays on your bill, the utility's basic service charge`,
+      detail: `We assume $${ARIZONA_FIXED_MONTHLY_CHARGE} a month for the basic service charge. Your utility and rate plan may differ.`,
     },
     {
       term: "Solar used at home",
-      detail: `${Math.round(SOLAR_SELF_CONSUMPTION_SHARE * 100)}% of production is used as it's made; the rest is sent to the grid`,
+      detail: `Up to ${Math.round(SOLAR_SELF_CONSUMPTION_SHARE * 100)}% of production is used as it's made; the rest goes to the grid. Battery storage is not modeled as extra savings.`,
     },
     {
       term: "Installed cost",
-      detail: `$${values.costPerWatt.toFixed(2)} per watt before incentives`,
+      detail: `$${values.costPerWatt.toFixed(2)} per watt${values.batteryCost ? " plus " + formatMoney(values.batteryCost) + " for storage" : ""} before incentives`,
     },
     {
       term: "Roof imagery",
@@ -1520,50 +1183,140 @@ function BillBar({
   );
 }
 
+function CashPriceRange({ values }: { values: DashboardValues }) {
+  const { scenarios, breakEvenPrice } = compareCashPrices({
+    annualSavings: values.annualSavings,
+    monthlyBill: values.monthlyBill,
+    watts: values.panelCount * values.selectedPanel.watts,
+    inverterAdderPerWatt: values.inverterCostAdderPerWatt,
+    batteryCost: values.batteryCost,
+  });
+  return (
+    <section className="mt-4 rounded-control border border-ridge bg-night/60 p-3" aria-labelledby="cash-sensitivity">
+      <h4 id="cash-sensitivity" className="font-semibold text-ink">How much does the price matter?</h4>
+      <table className="mt-3 w-full text-right text-sm tabular-nums">
+        <thead className="text-xs text-ink-muted">
+          <tr>
+            <th scope="col" className="pb-2 text-left">Scenario</th>
+            <th scope="col" className="pb-2">Cash cost</th>
+            <th scope="col" className="pb-2">20-year net</th>
+          </tr>
+        </thead>
+        <tbody>
+          {scenarios.map(({ label, price, net }) => (
+            <tr key={label} className={`border-t border-ridge ${label === "Estimate" ? "bg-sky-200/5 font-bold" : ""}`}>
+              <th scope="row" className="py-2.5 text-left font-medium text-ink-muted">{label}</th>
+              <td className="text-ink">{formatMoney(price)}</td>
+              <td className={net < 0 ? "text-cost" : "text-ink"}>{net > 0 ? "+" : ""}{formatMoney(net)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 border-t border-ridge pt-3 text-sm leading-6 text-ink">
+        {breakEvenPrice > 0 ? <>A total cash price of <strong>{formatMoney(breakEvenPrice)}</strong> breaks even in 20 years at this level of bill savings.</>
+          : "There are no modeled bill savings to recover a cash purchase."}
+      </p>
+      <p className="mt-2 text-xs leading-5 text-ink-muted">
+        Scaled from <a href={ARIZONA_INSTALLED_COST_MARKET.sourceUrl} target="_blank" rel="noreferrer"
+          className="text-sky-200 underline underline-offset-4">Arizona market prices</a> ({ARIZONA_INSTALLED_COST_MARKET.asOf}).
+        Includes your selected equipment{values.batteryCost ? " and storage" : ""}. Flat annual savings,
+        before incentives, maintenance and the time value of money. Not a quote.
+      </p>
+    </section>
+  );
+}
+
+function MonthlyCostComparison({ values, leasePrice, loanPayment, downPayment, loanTerms, mode }: {
+  values: DashboardValues;
+  leasePrice: number | null;
+  loanPayment: number;
+  downPayment: number;
+  loanTerms: LoanTerms;
+  mode: FinancingMode;
+}) {
+  const remaining = Math.max(0, values.monthlyBill - values.annualSavings / 12);
+  const options = [
+    { key: "current", label: "Today", total: values.monthlyBill, note: "Electricity only" },
+    { key: "buy", label: "Buy", total: remaining, note: `${formatMoney(values.netCostAfterCredit)} up front` },
+    { key: "loan", label: "Loan", total: remaining + loanPayment, note: `${formatMoney(downPayment)} down · ${loanTerms.loanRate}% APR · ${loanTerms.loanTermYears} yr` },
+    { key: "lease", label: "Lease / PPA", total: leasePrice === null ? null : remaining + leasePrice, note: leasePrice === null ? "Add your monthly price in Lease" : "Check upfront fees with the provider" },
+  ];
+  const scale = Math.max(1, ...options.map(({ total }) => total ?? 0));
+  return (
+    <section className="rounded-card border border-ridge bg-night/60 p-4" aria-labelledby="compare-monthly">
+      <h4 id="compare-monthly" className="text-lg font-semibold text-ink">Monthly costs in year one</h4>
+      <p className="mt-1 text-sm leading-6 text-ink-muted">Remaining electric bill plus payments, rounded after adding. Upfront costs are separate.</p>
+      <dl className="mt-4 grid gap-4">
+        {options.map(({ key, label, total, note }) => (
+          <div key={key} className="grid grid-cols-[1fr_auto] items-baseline gap-x-2 gap-y-1">
+            <dt className={key === mode ? "font-bold text-sky-200" : "font-medium text-ink"}>
+              {label}{key === mode ? <span className="sr-only"> (selected)</span> : null}
+            </dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{total === null ? "No quote" : `${formatMoney(total)}/mo`}</dd>
+            {total !== null ? (
+              <dd aria-hidden="true" className="col-span-2 h-2 overflow-hidden rounded-full bg-white/10">
+                <div style={{ width: `${100 * total / scale}%` }}
+                  className={`h-full rounded-full ${key === mode ? "bg-sky-200" : "bg-white/40"}`} />
+              </dd>
+            ) : null}
+            <dd className="col-span-2 text-xs leading-5 text-ink-muted">{note}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 border-t border-ridge pt-3 text-xs leading-5 text-ink-muted">
+        Loan terms and lease prices stay in this estimate only. Your report uses a cash purchase.
+      </p>
+    </section>
+  );
+}
+
 function FinancingTab({
+  loanOffer,
+  onOfferChange,
   children,
   financingMode,
+  loanTerms,
+  onLoanChange,
+  leaseQuote,
+  onLeaseChange,
   onFinancingModeChange,
   values,
 }: {
   children: ReactNode;
   financingMode: FinancingMode;
+  loanTerms: LoanTerms;
+  onLoanChange: (value: LoanTerms) => void;
+  loanOffer: LoanOffer;
+  onOfferChange: (value: LoanOffer) => void;
+  leaseQuote: ProviderQuotes;
+  onLeaseChange: (value: ProviderQuotes) => void;
   onFinancingModeChange: (value: FinancingMode) => void;
   values: DashboardValues;
 }) {
-  const [downPaymentPct, setDownPaymentPct] = useState(0);
-  const [loanRate, setLoanRate] = useState(DEFAULT_LOAN_RATE);
-  const [loanTermYears, setLoanTermYears] = useState(DEFAULT_LOAN_TERM_YEARS);
   const [showDetails, setShowDetails] = useState(false);
-  const downPaymentAmount = Math.round(
-    values.installedCost * (downPaymentPct / 100)
-  );
-  const loanPrincipal = Math.max(
-    values.installedCost - downPaymentAmount,
-    0
-  );
-  const monthlyLoanPayment = calculateMonthlyLoanPayment(
-    loanPrincipal,
-    loanRate,
-    loanTermYears
-  );
-  const netMonthly = values.monthlySavings - monthlyLoanPayment;
-  const scheduledLoanPayments = monthlyLoanPayment * loanTermYears * 12;
-  const totalSolarPayments = downPaymentAmount + scheduledLoanPayments;
+  const { downPaymentPct, loanRate, loanTermYears } = loanTerms;
+  const { downPaymentAmount, monthlyLoanPayment, scheduledLoanPayments, totalSolarPayments,
+    interest, monthsAfterYear20, paymentsAfterYear20 } =
+    calculateLoanScenario(values.installedCost, loanTerms);
+  const provider = evaluateProviderQuote(leaseQuote, values.annualKwh, values.annualSavings);
+  const leasePrice = provider.monthly;
+  const netMonthly = values.annualSavings / 12 - monthlyLoanPayment;
   const loanCosts = calculateTwentyYearSolarCosts({
     annualSavings: values.annualSavings,
     monthlyBill: values.monthlyBill,
     totalSolarPayments,
   });
   const selectedNetBenefit = financingMode === "lease"
-    ? null
+    ? provider.contract?.netSavings ?? null
     : financingMode === "loan" ? loanCosts.totalSavings : values.twentyYearSavings;
+  const comparisonYears = financingMode === "lease" ? provider.contract?.years : 20;
   const hasNetLoss = selectedNetBenefit !== null && selectedNetBenefit < 0;
   const currentScenarioValue = financingMode === "loan"
-    ? `${downPaymentPct}% down, ${loanRate.toFixed(1)}% APR, ${loanTermYears}-year term`
+    ? `${downPaymentPct}% down, ${loanRate}% APR, ${loanTermYears}-year term`
     : financingMode === "buy"
       ? `Cash purchase, ${formatMoney(values.netCostAfterCredit)} estimated net cost`
-      : "Lease or PPA provider terms required; payments are not modeled";
+      : leasePrice === null ? "Enter your provider's quote for a comparison"
+        : `Lease or PPA: ${formatMoney(leasePrice, 2)}/mo in year one`;
   const financingRows = financingMode === "loan"
     ? [
         { label: "Down payment", source: "illustrative" as const, value: downPaymentAmount },
@@ -1595,7 +1348,7 @@ function FinancingTab({
   return (
     <div
       id="financing-calculator"
-      className="grid scroll-mt-24 gap-4 lg:grid-cols-[0.95fr_1.05fr]"
+      className="grid scroll-mt-24 items-start gap-4 lg:grid-cols-2"
     >
       <div className="rounded-card border border-white/10 bg-black/20 p-4">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -1631,15 +1384,7 @@ function FinancingTab({
         <p className="mt-4 text-sm leading-7 text-ink-muted">
           {financingCopy[financingMode]}
         </p>
-        {financingMode === "buy" ? children : (
-          <p className="mt-2 text-sm text-ink-muted">Have a cash quote? Select Buy to compare its price per watt.</p>
-        )}
-        <p className="mt-3 text-xs leading-5 text-amber-100/78">
-          Financing values are illustrative only. Final pricing, eligibility,
-          incentives, APR, dealer fees, and terms require installer, lender, and
-          tax-professional confirmation. No federal residential credit is assumed
-          for new 2026 expenditures under current IRS guidance.
-        </p>
+        {financingMode === "buy" ? <CashPriceRange values={values} /> : null}
         {financingMode === "loan" ? (
           <div className="mt-4 grid gap-3 rounded-card border border-white/10 bg-slate-950/35 p-3">
             <SliderField
@@ -1648,7 +1393,7 @@ function FinancingTab({
               min={0}
               suffix="%"
               value={downPaymentPct}
-              onChange={setDownPaymentPct}
+              onChange={(value) => onLoanChange({ ...loanTerms, downPaymentPct: value })}
             />
             <SliderField
               label="APR"
@@ -1657,7 +1402,7 @@ function FinancingTab({
               step={0.1}
               suffix="%"
               value={loanRate}
-              onChange={setLoanRate}
+              onChange={(value) => onLoanChange({ ...loanTerms, loanRate: value })}
             />
             <label className="grid gap-1 text-xs text-ink-dim">
               <span className="font-semibold">
@@ -1666,8 +1411,8 @@ function FinancingTab({
               <select
                 aria-label="Term"
                 value={loanTermYears}
-                onChange={(event) => setLoanTermYears(Number(event.target.value))}
-                className="rounded-full border border-white/12 bg-black/35 px-3 py-2 font-semibold text-ink outline-none"
+                onChange={(event) => onLoanChange({ ...loanTerms, loanTermYears: Number(event.target.value) })}
+                className="min-h-11 rounded-control border border-white/12 bg-black/35 px-3 py-2 text-base font-semibold text-ink"
               >
                 {[10, 15, 20, 25].map((term) => (
                   <option key={term} value={term} className="bg-slate-950">
@@ -1683,11 +1428,13 @@ function FinancingTab({
                   {formatMoney(monthlyLoanPayment)}
                 </span>
               </div>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-ink-dim">Monthly solar savings</span>
-                <span className="font-semibold text-ink">
-                  {formatMoney(values.monthlySavings)}
-                </span>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-ink-dim">Remaining electric bill</span>
+                <span className="font-semibold text-ink">{formatMoney(values.billWithSolar)}</span>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-ridge pt-3">
+                <span className="text-ink">Together in year one</span>
+                <span className="font-semibold text-ink">{formatMoney(values.monthlyBill - netMonthly)}/mo</span>
               </div>
               <p
                 className={`mt-3 rounded-full px-3 py-2 text-center text-xs font-semibold ${
@@ -1696,17 +1443,53 @@ function FinancingTab({
                     : "bg-amber-300/14 text-amber-100"
                 }`}
               >
-                {netMonthly >= 0
-                  ? `Modeled energy savings less payment: ${formatMoney(netMonthly)} / mo`
-                  : `Modeled payment gap: ${formatMoney(Math.abs(netMonthly))} / mo`}
+                {Math.abs(netMonthly) < 0.5 ? "About the same as your bill today"
+                  : `${formatMoney(Math.abs(netMonthly))}/mo ${netMonthly > 0 ? "less" : "more"} than today`}
               </p>
+              <p className="mt-2 text-xs leading-5 text-ink-muted">
+                {formatMoney(downPaymentAmount)} up front. About {formatMoney(interest)} in interest
+                over {loanTermYears} years, excluding fees.
+              </p>
+              {monthsAfterYear20 > 0 && (
+                <p className="mt-2 text-xs leading-5 text-amber-100">
+                  After year 20: {monthsAfterYear20} payments totaling {formatMoney(paymentsAfterYear20)}.
+                  The comparison includes these payments, but no savings after year 20.
+                </p>
+              )}
             </div>
+            <button type="button" className="min-h-11 text-sm font-semibold text-sky-200 underline underline-offset-4"
+              onClick={() => onLoanChange(DEFAULT_LOAN_TERMS)}>Reset loan terms</button>
           </div>
         ) : null}
+        {financingMode === "loan" && (
+          <LoanOfferCheck draft={loanOffer} onChange={onOfferChange} annualSavings={values.annualSavings}
+            layout={`${values.panelCount} panels, ${values.recommendedKw} kW`} />
+        )}
+        {financingMode === "lease" ? (
+          <ProviderQuoteCheck annualSavings={values.annualSavings} annualKwh={values.annualKwh}
+            quotes={leaseQuote} result={provider} onChange={onLeaseChange} />
+        ) : null}
+        <p className="mt-3 text-xs leading-5 text-amber-100/78">
+          Financing values are illustrative only. Final pricing, eligibility,
+          incentives, APR, dealer fees, and terms require installer, lender, and
+          tax-professional confirmation. No federal residential credit is assumed
+          for new 2026 expenditures under current IRS guidance.
+        </p>
+        {financingMode === "buy" ? children : null}
+      </div>
+      <div className="grid min-w-0 gap-3">
+        <MonthlyCostComparison
+          values={values}
+          leasePrice={leasePrice}
+          loanPayment={monthlyLoanPayment}
+          downPayment={downPaymentAmount}
+          loanTerms={loanTerms}
+          mode={financingMode}
+        />
         <div
           aria-label="Current financing scenario"
           aria-live="polite"
-          className="mt-4 rounded-card border border-sky-200/15 bg-sky-200/[0.06] p-3"
+          className="rounded-card border border-sky-200/15 bg-sky-200/[0.06] p-3"
         >
           <p className="text-xs font-semibold text-sky-100/80">
             Current scenario
@@ -1718,12 +1501,13 @@ function FinancingTab({
             {financingMode === "loan" ? "Loan: " : ""}{currentScenarioValue}
           </p>
         </div>
-        <div className="mt-4 grid gap-2">
+        <div className="grid gap-2">
           {financingMode === "buy" ? (
             <>
               <MiniReadout label="System cost" source="illustrative" value={formatMoney(values.installedCost)} />
-              <MiniReadout label="Modeled federal credit" source="illustrative" value={formatMoney(values.taxCredit)} />
-              <MiniReadout label="Estimated net cost" source="illustrative" value={formatMoney(values.netCostAfterCredit)} />
+              {values.taxCredit > 0 ? (
+                <MiniReadout label="Modeled federal credit" source="illustrative" value={formatMoney(values.taxCredit)} />
+              ) : null}
               <MiniReadout
                 label="Modeled payback"
                 note="Estimated time for modeled savings to cover the current net system cost; it is not the loan term."
@@ -1732,30 +1516,16 @@ function FinancingTab({
               />
             </>
           ) : null}
-          {financingMode === "lease" ? <LeaseCalculator monthlySavings={values.monthlySavings} /> : null}
           <MiniReadout
-            label={financingMode === "buy" ? "Estimated cash cost" : "Selected down payment"}
-            note={
-              financingMode === "buy"
-                ? "Uses current federal residential credit guidance; Arizona credit is shown separately and is not deducted here."
-                : financingMode === "loan"
-                  ? "No tax credit is automatically deducted from this loan principal."
-                  : "Lease and PPA terms require a provider quote."
-            }
-            source="illustrative"
-            value={
-              financingMode === "buy"
-                ? formatMoney(values.netCostAfterCredit)
-                : financingMode === "loan"
-                  ? formatMoney(downPaymentAmount)
-                  : "Provider quote required"
-            }
-          />
-          <MiniReadout
-            label={hasNetLoss ? "20-year net loss" : "20-year net savings"}
+            label={selectedNetBenefit === null ? "Contract outcome" :
+              `${comparisonYears}-year ${hasNetLoss ? "net loss" : "net savings"}`}
             note={
               financingMode === "loan"
                 ? `20-year comparison includes the full ${loanTermYears}-year loan payment obligation.`
+                : financingMode === "lease"
+                  ? provider.contract
+                    ? "Based on your entered term, provider payments and upfront amount. Generation and annual dollar savings held flat."
+                    : "Enter your term, annual increase and upfront cost in Check the full contract."
                 : hasNetLoss
                   ? "This option costs more than utility-only power under the current assumptions. Consider a smaller system or different financing."
                   : undefined
@@ -1764,16 +1534,9 @@ function FinancingTab({
             value={
               selectedNetBenefit === null
                 ? "Not modeled without provider terms"
-                : formatMoney(selectedNetBenefit)
+                : formatMoney(Math.abs(selectedNetBenefit))
             }
           />
-        </div>
-      </div>
-      <div className="grid gap-3">
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
-          <MiniReadout label="Cash net cost" source="illustrative" value={formatMoney(values.netCostAfterCredit)} />
-          <MiniReadout label="Loan payment basis" source="illustrative" value={formatMoney(monthlyLoanPayment)} />
-          <MiniReadout label="Lease / PPA pricing" source="illustrative" value="Provider quote required" />
         </div>
         <button
           type="button"
@@ -1788,8 +1551,8 @@ function FinancingTab({
           <div id="financing-assumptions" className="grid gap-4">
             {financingMode === "lease" ? (
               <p className="rounded-card border border-amber-200/15 bg-amber-300/8 p-4 text-sm leading-6 text-amber-50/80">
-                A lease or PPA cannot be modeled responsibly without a provider
-                price, escalator, term, buyout schedule, and production guarantee.
+                Provider totals use your quoted year-one price and compound the annual increase once per year.
+                Review production guarantees, buyouts, transfer rules and other fees in the actual contract.
               </p>
             ) : (
               <EstimateTable rows={financingRows} />
@@ -1802,55 +1565,6 @@ function FinancingTab({
   );
 }
 
-/**
- * A lease or PPA payment replaces part of the bill, so the visitor enters the
- * quoted monthly price and sees what is left after paying it.
- */
-function LeaseCalculator({ monthlySavings }: { monthlySavings: number }) {
-  const [quote, setQuote] = useState("");
-  const leasePrice = Number(quote);
-  const hasQuote = quote.trim() !== "" && Number.isFinite(leasePrice) && leasePrice >= 0;
-  const kept = monthlySavings - leasePrice;
-
-  return (
-    <div className="grid gap-3 rounded-control bg-night/60 p-3">
-      <label className="block">
-        <span className="field-label">Monthly price from your lease or PPA quote</span>
-        <span className="mt-2 flex items-center gap-2">
-          <span aria-hidden="true" className="text-ink-muted">$</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step={1}
-            value={quote}
-            onChange={(event) => setQuote(event.target.value)}
-            placeholder="e.g. 120"
-            className="field-input"
-          />
-        </span>
-      </label>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-control border border-ridge px-3 py-2.5">
-          <p className="text-sm text-ink-muted">Bill savings before the lease payment</p>
-          <p className="mt-1 text-lg font-semibold text-ink">{formatMoney(monthlySavings)}</p>
-        </div>
-        <div className="rounded-control border border-ridge px-3 py-2.5">
-          <p className="text-sm text-ink-muted">What you keep each month</p>
-          <p className={`mt-1 text-lg font-semibold ${hasQuote && kept < 0 ? "text-cost" : "text-ink"}`}>
-            {hasQuote ? formatMoney(kept) : "Enter your quote"}
-          </p>
-        </div>
-      </div>
-      {hasQuote && kept < 0 ? (
-        <p className="text-sm leading-6 text-ink-muted">
-          The lease payment is more than the modeled bill savings, so this lease would cost you about{" "}
-          {formatMoney(Math.abs(kept))} a month.
-        </p>
-      ) : null}
-    </div>
-  );
-}
 
 function SliderField({
   label,
@@ -1874,19 +1588,19 @@ function SliderField({
       <div className="flex items-center justify-between gap-3">
         <span className="font-semibold">{label}</span>
         <span className="font-semibold text-ink">
-          {value.toFixed(step < 1 ? 1 : 0)}
-          {suffix}
+          {value}{suffix}
         </span>
       </div>
       <input
         aria-label={label}
+        aria-valuetext={`${value}${suffix}`}
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-2 w-full accent-sky-300"
+        className="min-h-11 w-full accent-sky-300"
       />
     </label>
   );
@@ -2006,7 +1720,6 @@ type DashboardValues = ReturnType<typeof buildDashboardValues>;
 function buildDashboardValues(
   analysis: RoofAnalysis,
   monthlyBill: number,
-  financingMode: FinancingMode,
   activePanelCount?: number,
   selectedPanel: SolarPanel = getPanelById(),
   inverterCostAdderPerWatt = 0,
@@ -2071,44 +1784,25 @@ function buildDashboardValues(
   const carsRemoved = roundTo(carbonMetricTons / 4.6, 1);
   const treesEquivalent = roundTo(carbonMetricTons * 16.7, 1);
   const federalCreditRate = getFederalResidentialSolarCreditRate();
-  const utilityEscalationRate = 0.03;
+  const utilityEscalationRate = DEFAULT_UTILITY_ESCALATION;
   const batteryCost = selectedBattery?.cost ?? 0;
-  const upfrontAfterIncentives =
-    financingMode === "buy" ? netCostAfterCredit : 0;
-  const baselineLoanPayment = calculateMonthlyLoanPayment(
-    installedCost,
-    DEFAULT_LOAN_RATE,
-    DEFAULT_LOAN_TERM_YEARS
-  );
-  const totalPayments =
-    financingMode === "buy"
-      ? upfrontAfterIncentives
-      : financingMode === "lease"
-        ? 0
-        : baselineLoanPayment * DEFAULT_LOAN_TERM_YEARS * 12;
-  const financingCosts = calculateTwentyYearSolarCosts({
-    annualSavings,
-    monthlyBill,
-    totalSolarPayments: totalPayments,
-    utilityEscalationRate,
-  });
 
   return {
     advisor,
     annualKwh,
     annualSavings,
     costPerWatt: selectedPanel.installedCostPerWatt + inverterCostAdderPerWatt,
+    inverterCostAdderPerWatt,
     carbonMetricTons,
     carsRemoved,
     financingRows: [
-      { label: "Up-front cost of installation", source: "illustrative" as const, value: upfrontAfterIncentives },
-      { label: "Total payments over 20 years", source: "illustrative" as const, value: totalPayments },
-      { label: "Total 20-year cost with solar", source: "illustrative" as const, value: financingCosts.totalCostWithSolar },
-      { label: "Total 20-year cost without solar", source: "modeled" as const, value: financingCosts.totalCostWithoutSolar },
-      { label: "Total 20-year savings", source: "illustrative" as const, value: financingCosts.totalSavings },
+      { label: "Up-front cost of installation", source: "illustrative" as const, value: netCostAfterCredit },
+      { label: "Total 20-year cost with solar", source: "illustrative" as const, value: twentyYearCashCosts.totalCostWithSolar },
+      { label: "Total 20-year cost without solar", source: "modeled" as const, value: twentyYearCashCosts.totalCostWithoutSolar },
+      { label: "Total 20-year savings", source: "illustrative" as const, value: twentyYearCashCosts.totalSavings },
     ],
     financingAssumptions: [
-      { label: "Arizona electricity rate", value: `${azRatePerKwh.toFixed(3)}/kWh` },
+      { label: "Arizona electricity rate", value: `$${azRatePerKwh.toFixed(3)}/kWh` },
       {
         label: "Installed cost basis",
         value: `$${(selectedPanel.installedCostPerWatt + inverterCostAdderPerWatt).toFixed(2)}/W${
@@ -2123,13 +1817,16 @@ function buildDashboardValues(
             ? `${Math.round(federalCreditRate * 100)}% (eligibility not guaranteed)`
             : "0% for new 2026 expenditures under current IRS guidance",
       },
-      { label: "Fixed monthly charge", value: `${ARIZONA_FIXED_MONTHLY_CHARGE}/mo stays on the bill; demand charges are not modeled` },
+      { label: "Fixed monthly charge", value: `$${ARIZONA_FIXED_MONTHLY_CHARGE}/mo stays on the bill; demand charges are not modeled` },
       { label: "Production degradation", value: "Not modeled; installer production warranty required" },
-      { label: "Export credit", value: `${ARIZONA_EXPORT_CREDIT_PER_KWH.toFixed(4)}/kWh (${ARIZONA_EXPORT_CREDIT_SOURCE.label})` },
+      { label: "Export credit", value: `$${ARIZONA_EXPORT_CREDIT_PER_KWH.toFixed(5)}/kWh (${ARIZONA_EXPORT_CREDIT_SOURCE.label})` },
       { label: "Dealer or origination fees", value: "Not modeled; confirm with the lender or installer" },
       { label: "Maintenance and replacement reserve", value: "Not modeled; verify warranty and long-term service terms" },
     ],
     installationSqFt,
+    roofAreaSqFt: Math.round(baseMetrics.grossRoofAreaM2 * 10.7639),
+    averagePitch: baseMetrics.avgPitchDeg,
+    orientationLabel: baseMetrics.primaryOrientationLabel,
     energyOffsetPct,
     batteryCost,
     installedCost,
@@ -2148,7 +1845,7 @@ function buildDashboardValues(
     selectedPanel,
     selectedBattery,
     savingsRows: [
-      { label: "Average annual savings", source: "user-adjusted" as const, value: annualSavings },
+      { label: "First-year bill savings", source: "user-adjusted" as const, value: annualSavings },
       { label: "Total 20-year cost with solar", source: "illustrative" as const, value: twentyYearCashCosts.totalCostWithSolar },
       { label: "Total 20-year cost without solar", source: "modeled" as const, value: twentyYearCashCosts.totalCostWithoutSolar },
       { label: "Total 20-year cash savings", source: "modeled" as const, value: twentyYearCashCosts.totalSavings },
@@ -2158,16 +1855,15 @@ function buildDashboardValues(
     treesEquivalent,
     twentyYearSavings: twentyYearCashCosts.totalSavings,
     taxCredit,
-    upfrontAfterIncentives,
     usableAreaSqFt,
   };
 }
 
-function formatMoney(value: number) {
+function formatMoney(value: number, decimals = 0) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 0,
+    maximumFractionDigits: decimals,
   }).format(value);
 }
 
@@ -2186,27 +1882,6 @@ function formatNumber(value: number) {
 function roundTo(value: number, precision: number) {
   const factor = 10 ** precision;
   return Math.round(value * factor) / factor;
-}
-
-function calculateMonthlyLoanPayment(
-  principal: number,
-  annualRatePct: number,
-  termYears: number
-) {
-  if (principal <= 0) {
-    return 0;
-  }
-
-  const monthlyRate = annualRatePct / 100 / 12;
-  const payments = termYears * 12;
-
-  if (monthlyRate <= 0) {
-    return Math.round(principal / payments);
-  }
-
-  return Math.round(
-    (principal * monthlyRate) / (1 - (1 + monthlyRate) ** -payments)
-  );
 }
 
 /** "Good Candidate" -> "Good candidate", to match the sentence-case labels around it. */

@@ -9,6 +9,154 @@ test.beforeEach(async ({ page }) => {
   await new HomeEstimatePage(page).openReadyEstimate();
 });
 
+test("size controls compare costs locally and keep the chosen layout in the report", async ({ page }) => {
+  await page.goto("/estimate?bill=75&panels=5&address=" + encodeURIComponent(TEST_ADDRESS));
+  const layout = page.getByRole("region", { name: "Size your layout" });
+  const count = layout.getByRole("slider", { name: "Number of solar panels" });
+  await expect(count).toHaveValue("5");
+  const scans: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/analyze-roof")) scans.push(request.url());
+  });
+  await layout.getByRole("button", { name: "Add one panel" }).click();
+  await expect(count).toHaveValue("6");
+  await layout.getByRole("button", { name: "Remove one panel" }).click();
+  await expect(count).toHaveValue("5");
+  await layout.getByRole("button", { name: /Bill target/ }).click();
+  await expect(count).toHaveValue("9");
+  await layout.getByRole("button", { name: /Roof max/ }).click();
+  await expect(count).toHaveValue("19");
+  await expect(layout.getByRole("button", { name: "Add one panel" })).toBeDisabled();
+  await expect(layout.getByRole("status")).toContainText("by $2,232");
+  const compare = layout.getByRole("button", { name: "Compare panel counts" });
+  await compare.click();
+  await expect(layout).toContainText("13 panels: $2,776 estimated 20-year net savings");
+  await expect(layout).toContainText("$5,328 more up front for $16 more");
+  await expect(count).toHaveValue("19");
+  const apply = layout.getByRole("button", { name: "Try 13 panels" });
+  await apply.click();
+  await expect(count).toBeFocused();
+  await expect(count).toHaveValue("13");
+  await expect(layout.getByRole("status")).toContainText("7,514 kWh");
+  await layout.getByRole("button", { name: /Undo/ }).click();
+  await expect(count).toBeFocused();
+  await expect(count).toHaveValue("19");
+  await apply.click();
+  await page.getByRole("tab", { name: "Financing", exact: true }).click();
+  await expect(page.locator('[aria-label="Current financing scenario"]')).toContainText("13 panels");
+  const home = new HomeEstimatePage(page);
+  await home.openReportForm();
+  await expect(page.getByText(/Your report uses \$75\/month/)).toBeVisible();
+  await home.fillRequiredReportFields({ preserveBill: true });
+  const request = page.waitForRequest("**/api/leads");
+  await page.getByRole("button", { name: "Send my full report", exact: true }).last().click();
+  const payload = (await request).postDataJSON();
+  expect(payload).toMatchObject({ monthlyBill: 75, panelCount: 13, netSystemCost: 11544,
+    annualEnergyKwh: 7514, annualSavings: 716, installerContactConsent: false });
+  expect(payload.annualSavings * 20 - payload.netSystemCost).toBe(2776);
+  expect(scans).toEqual([]);
+});
+
+test("a bill edit invalidates old layout comparisons without changing the panel count", async ({ page }) => {
+  const layout = page.getByRole("region", { name: "Size your layout" });
+  const compare = layout.getByRole("button", { name: "Compare panel counts" });
+  await compare.click();
+  await expect(layout).toContainText("19 panels: $4,068");
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  const bill = page.getByLabel("Exact monthly bill ($)", { exact: true });
+  await bill.fill("14");
+  await bill.press("Enter");
+  await expect(compare).toHaveAttribute("aria-expanded", "false");
+  await compare.click();
+  await expect(layout).toContainText("No 20-year cash gain");
+  await expect(layout.getByRole("button", { name: /^Try / })).toHaveCount(0);
+  await expect(layout.getByRole("slider")).toHaveValue("19");
+  expect(await layout.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test("utility comparison stays private, preserves exact bills and never changes report production", async ({ page }) => {
+  const home = new HomeEstimatePage(page);
+  const traffic: string[] = [];
+  page.on("request", request => traffic.push(request.url() + (request.postData() ?? "")));
+  await page.goto("/estimate?panels=5&address=" + encodeURIComponent(TEST_ADDRESS));
+  await page.getByRole("button", { name: "Annual savings", exact: true }).click();
+  const savings = page.getByRole("tab", { name: "Savings", exact: true });
+  await expect(savings).toBeFocused();
+  const exact = page.getByRole("textbox", { name: "Exact monthly bill ($)" });
+  const update = page.getByRole("button", { name: "Update bill" });
+  await exact.fill("5001");
+  await expect(exact).toHaveAttribute("aria-invalid", "true");
+  await expect(update).toBeDisabled();
+  await exact.fill("217");
+  await exact.press("Enter");
+  await expect(page.locator("#estimate-monthly-bill")).toHaveValue("217");
+  const flow = page.getByRole("region", { name: "Where your solar power goes" });
+  await expect(flow).toContainText("2,890 kWh in year one");
+  await flow.getByText("Try my utility rates", { exact: true }).click();
+  await expect(flow).toContainText("Same first-year savings");
+  const exported = flow.getByLabel("Export credit (cents/kWh)");
+  await exported.fill("-1");
+  await expect(exported).toHaveAttribute("aria-invalid", "true");
+  await expect(flow).toContainText("Check the highlighted rates");
+  await exported.fill("0");
+  await expect(flow).toContainText("less in first-year savings");
+  await flow.getByLabel("Electricity price (cents/kWh)").fill("23.876");
+  await flow.getByRole("slider").press("ArrowRight");
+  await expect(flow.getByRole("slider")).toHaveAttribute("aria-valuetext", "45%");
+  expect(await flow.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await home.openReportForm();
+  await expect(page.getByText(/Your report uses \$217\/month/)).toBeVisible();
+  await home.fillRequiredReportFields();
+  await savings.click();
+  await flow.getByText("Try my utility rates", { exact: true }).click();
+  await expect(exported).toHaveValue("0");
+  await home.openReportForm();
+  const sent = page.waitForRequest("**/api/leads");
+  await page.getByRole("button", { name: "Send my full report", exact: true }).last().click();
+  const payload = (await sent).postDataJSON();
+  expect(payload).toMatchObject({ monthlyBill: 217, electricBillRange: "$200–$299", panelCount: 5,
+    annualEnergyKwh: 2890, annualSavings: 275, installerContactConsent: false, quoteRequested: false });
+  expect(payload.reportSnapshot.metrics.annualKwh).toBe(payload.annualEnergyKwh);
+  expect(payload.reportSnapshot.solarReadinessScore).toBe(payload.solarSuitabilityScore);
+  expect(traffic.some(request => request.includes("23.876"))).toBe(false);
+});
+
+test("a report bill change updates the estimate, keeps the form and is reversible", async ({ page }) => {
+  const home = new HomeEstimatePage(page);
+  await home.openReportForm();
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Homeowner");
+  await page.getByLabel("Average monthly electric bill").selectOption("$300–$399");
+  await expect(page.locator("#estimate-monthly-bill")).toHaveValue("350");
+  await expect(page.getByText(/Your report uses \$350\/month/)).toBeVisible();
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  await page.getByLabel("Exact monthly bill ($)", { exact: true }).fill("125");
+  await page.getByRole("button", { name: "Update bill" }).click();
+  await home.openReportForm();
+  await expect(page.getByLabel("Average monthly electric bill")).toHaveValue("$100–$199");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Synthetic Homeowner");
+  await expect(page.getByText(/Your report uses \$125\/month/)).toBeVisible();
+});
+
+test("a bill change never clears a mismatched report address or submits it", async ({ page }) => {
+  const home = new HomeEstimatePage(page);
+  const submissions: string[] = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/api/leads")) submissions.push(request.method());
+  });
+  await home.openReportForm();
+  await home.fillRequiredReportFields({ preserveBill: true });
+  const address = page.getByLabel("Address", { exact: true });
+  const changed = "4321 Different Test St, Mesa, AZ 85201";
+  await address.fill(changed);
+  await page.getByLabel("Average monthly electric bill").selectOption("$300–$399");
+  await expect(page.locator("#estimate-monthly-bill")).toHaveValue("350");
+  await expect(address).toHaveValue(changed);
+  await page.getByRole("button", { name: "Send my full report", exact: true }).last().click();
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+  await expect(address).toHaveValue(changed);
+  expect(submissions).toEqual([]);
+});
+
 test("a homeowner compares battery backup at a common load and starting charge", async ({ page }, testInfo) => {
   const panels = page.getByRole("tab", { name: "Panels", exact: true });
   await panels.click();
@@ -217,7 +365,7 @@ test("swap both roof setups, keep each choice and download only the comparison s
   await bill.selectOption("350");
   await page.getByRole("tab", { name: "Panels", exact: true }).click();
   await page.getByRole("button", { name: "Select this panel", exact: true }).first().click();
-  await expect(page.getByRole("heading", { name: "Recommended panel for this roof" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Compare panels for your roof" })).toBeFocused();
   await expect(page.getByRole("link", { name: "View this layout on the roof" })).toHaveAttribute("href", "#rooftop-analysis");
   await page.getByRole("button", { name: /^Microinverters / }).click();
   await page.getByRole("button", { name: "Add battery", exact: true }).click();

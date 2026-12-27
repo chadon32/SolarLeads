@@ -1,0 +1,55 @@
+import { expect, test } from "playwright/test";
+import { installSafeApiMocks } from "../helpers/network";
+import { HomeEstimatePage } from "./pages/home-estimate-page";
+
+test("a private written loan offer handles a payment step without modifying the selected financing", async ({ page }) => {
+  test.setTimeout(60_000);
+  await installSafeApiMocks(page);
+  await new HomeEstimatePage(page).openReadyEstimate();
+  const financing = page.getByRole("tab", { name: "Financing" });
+  await financing.click();
+  await page.getByRole("button", { name: "Loan", exact: true }).click();
+  const term = page.getByRole("combobox", { name: "Term", exact: true });
+  await term.selectOption("25");
+  await expect(page.getByText(/After year 20: 60 payments/)).toBeVisible();
+  const scenario = page.locator('[aria-label="Current financing scenario"]');
+  const example = await scenario.innerText();
+  const tool = page.getByRole("region", { name: "Written loan offer" });
+  const toggle = tool.getByRole("button", { name: "Check a written loan offer" });
+  const result = tool.getByRole("status");
+  const starting = tool.getByLabel("Starting monthly payment ($)");
+  const touched: string[] = [];
+  page.on("request", r => {
+    if ((r.url() + r.postData()).includes("85.25") || r.method() === "POST") touched.push(r.method());
+  });
+  await toggle.click();
+  await tool.getByLabel("Total term (months)").fill("240");
+  await starting.fill("85.25");
+  await tool.getByLabel("My monthly payment changes once").check();
+  await tool.getByLabel("Months at starting payment").fill("18");
+  await tool.getByLabel("New monthly payment ($)").fill("120.10");
+  await expect(result).not.toContainText("Total payments over");
+  await tool.getByLabel(/Payments outside/).fill("$2,000.00");
+  await tool.getByLabel(/Same system cash price/).fill("19,500");
+  await expect(result).toContainText("$30,196.70");
+  await expect(result).toContainText("$10,696.70 above the cash price");
+  await expect(result).toContainText("From month 19:");
+  await expect(result).toContainText("rises by $34.85");
+  await expect(scenario).toHaveText(example, { useInnerText: true });
+  await expect(term).toHaveValue("25");
+  expect(await tool.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(page.url()).not.toContain("85.25");
+  expect(await page.evaluate(() => [JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+    .some(value => value.includes("85.25")))).toBe(false);
+  await page.getByRole("tab", { name: "Savings", exact: true }).click();
+  await financing.click();
+  await expect(result).toContainText("$30,196.70");
+  await tool.getByLabel("Months at starting payment").fill("240");
+  await expect(tool.getByRole("alert")).toContainText("shorter than the total term");
+  await expect(result).not.toContainText("$30,196.70");
+  await tool.getByRole("button", { name: "Clear written offer" }).click();
+  await expect(starting).toHaveValue("");
+  await expect(toggle).toBeFocused();
+  await expect(tool.getByRole("alert")).toHaveCount(0);
+  expect(touched).toEqual([]);
+});

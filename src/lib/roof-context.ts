@@ -17,9 +17,8 @@ const TREE_MIN_HEIGHT_M = 2.5;
 const TREE_MIN_AREA_M2 = 1.5;
 /** Narrower features (walls, fences, poles, wires) are not canopies. */
 const TREE_MIN_WIDTH_M = 0.8;
-/** Canopies wider than this are split into crowns of about CROWN_SIZE_M. */
-const SPLIT_ABOVE_M = 9;
-const CROWN_SIZE_M = 6;
+const MAX_CROWN_RADIUS_M = 6;
+const MIN_CROWN_RELIEF_M = 0.5;
 const HOUSE_BUFFER_M = 1.5;
 const BUILDING_MIN_AREA_M2 = 10;
 const OUTLINE_TOLERANCE_M = 0.45;
@@ -44,7 +43,10 @@ export function extractRoofContext({
   radiusMeters?: number;
 }): RoofContext {
   const W = dsm.width, H = dsm.height, N = W * H;
-  if (mask.width !== W || mask.height !== H || buildingPixels.length !== N) return { trees: [], buildings: [] };
+  if (mask.width !== W || mask.height !== H || buildingPixels.length !== N ||
+      dsm.raster.length !== N || mask.raster.length !== N || !Number.isFinite(groundElevationMeters)) {
+    return { trees: [], buildings: [] };
+  }
   const nw = latLngToLocalMeters({ lat: dsm.bounds.northeast.lat, lng: dsm.bounds.southwest.lng }, origin);
   const se = latLngToLocalMeters({ lat: dsm.bounds.southwest.lat, lng: dsm.bounds.northeast.lng }, origin);
   const dx = (se.x - nw.x) / W, dz = (se.z - nw.z) / H;
@@ -65,7 +67,8 @@ export function extractRoofContext({
     houseX += xOf(i);
     houseZ += zOf(i);
   }
-  const center = houseCount ? { x: houseX / houseCount, z: houseZ / houseCount } : { x: 0, z: 0 };
+  if (!houseCount) return { trees: [], buildings: [] };
+  const center = { x: houseX / houseCount, z: houseZ / houseCount };
   const nearHouse = (x: number, z: number) => Math.hypot(x - center.x, z - center.z) <= radiusMeters;
 
   // Rooftop masks stop short of the eaves, so the tall unmasked ring around
@@ -74,23 +77,21 @@ export function extractRoofContext({
   for (let i = 0; i < N; i++) if (buildingPixels[i] || inMask(i)) buffer[i] = 1;
   for (let pass = 0, passes = Math.ceil(HOUSE_BUFFER_M / pixelSize); pass < passes; pass++) buffer = dilate(buffer, W, H);
 
-  // ---- Trees: tall, wide-enough canopy outside every rooftop ----
-  const isCanopy = (i: number) => !inMask(i) && !buffer[i] && heightOf(i) >= TREE_MIN_HEIGHT_M;
+  // Elevation isn't a vegetation label. Never subdivide an ambiguous surface
+  // into evenly spaced trees: require one distinct crown per connected region.
+  const isCanopy = (i: number) => mask.raster[i] === 0 && !buffer[i] && heightOf(i) >= TREE_MIN_HEIGHT_M;
   const trees: ContextTree[] = [];
   for (const region of components(N, W, H, isCanopy, true)) {
-    if (region.length * pixelSize * pixelSize < TREE_MIN_AREA_M2) continue;
+    const area = region.length * pixelSize * pixelSize;
+    if (area < TREE_MIN_AREA_M2 || area > Math.PI * MAX_CROWN_RADIUS_M ** 2) continue;
     if (regionWidthPixels(region, W) * pixelSize < TREE_MIN_WIDTH_M) continue;
-    for (const crown of splitCrowns(region)) {
-      const area = crown.length * pixelSize * pixelSize;
-      if (area < TREE_MIN_AREA_M2) continue;
-      const x = crown.reduce((sum, i) => sum + xOf(i), 0) / crown.length;
-      const z = crown.reduce((sum, i) => sum + zOf(i), 0) / crown.length;
-      if (!nearHouse(x, z)) continue;
-      const heights = crown.map(heightOf).filter(Number.isFinite).sort((left, right) => left - right);
-      const topM = heights[Math.min(heights.length - 1, Math.floor(heights.length * 0.95))];
-      const radiusM = Math.min(6, Math.max(0.8, Math.sqrt(area / Math.PI)));
-      trees.push({ x, z, radiusM, topM, canopyBaseM: Math.min(topM - 1, Math.max(0.8, topM - 1.6 * radiusM)) });
-    }
+    const x = region.reduce((sum, i) => sum + xOf(i), 0) / region.length;
+    const z = region.reduce((sum, i) => sum + zOf(i), 0) / region.length;
+    const radiusM = Math.sqrt(area / Math.PI);
+    if (!nearHouse(x, z) || !hasDistinctCrown(region, x, z, radiusM)) continue;
+    const heights = region.map(heightOf).sort((a, b) => a - b);
+    const topM = heights[Math.floor(heights.length * 0.95)];
+    trees.push({ x, z, radiusM, topM, canopyBaseM: Math.min(topM - 1, Math.max(0.8, topM - 1.6 * radiusM)) });
   }
   trees.sort((left, right) => Math.hypot(left.x - center.x, left.z - center.z) - Math.hypot(right.x - center.x, right.z - center.z));
 
@@ -124,24 +125,27 @@ export function extractRoofContext({
     buildings: buildings.slice(0, MAX_BUILDINGS).map(({ outline, heightM }) => ({ outline, heightM })),
   };
 
-  /** Split very wide canopies (tree rows, merged crowns) evenly over their own extent. */
-  function splitCrowns(region: number[]): number[][] {
-    let minX = Number.POSITIVE_INFINITY, maxX = Number.NEGATIVE_INFINITY, minZ = Number.POSITIVE_INFINITY, maxZ = Number.NEGATIVE_INFINITY;
+  function hasDistinctCrown(region: number[], x: number, z: number, radius: number) {
+    const core: number[] = [];
+    const sides: number[][] = [[], [], [], []];
+    // A square's corners reach 1.25 times the radius of an equal-area circle.
+    // Allow some irregularity, but skip boxy footprints such as hipped roofs.
+    const outerLimit = Math.min(MAX_CROWN_RADIUS_M, 1.2 * radius);
     for (const i of region) {
-      const x = xOf(i), z = zOf(i);
-      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      if (i < W || i >= N - W || i % W === 0 || i % W === W - 1) return false;
+      const east = xOf(i) - x, south = zOf(i) - z;
+      const distance = Math.hypot(east, south);
+      if (distance + pixelSize / 2 > outerLimit) return false;
+      if (distance <= 0.45 * radius) core.push(heightOf(i));
+      if (distance < 0.75 * radius) continue;
+      const side = Math.abs(east) > Math.abs(south) ? (east > 0 ? 0 : 1) : (south > 0 ? 2 : 3);
+      sides[side].push(heightOf(i));
     }
-    const spanX = maxX - minX + pixelSize, spanZ = maxZ - minZ + pixelSize;
-    if (spanX <= SPLIT_ABOVE_M && spanZ <= SPLIT_ABOVE_M) return [region];
-    const cellsX = Math.max(1, Math.round(spanX / CROWN_SIZE_M)), cellsZ = Math.max(1, Math.round(spanZ / CROWN_SIZE_M));
-    const crowns = new Map<number, number[]>();
-    for (const i of region) {
-      const cx = Math.min(cellsX - 1, Math.floor(((xOf(i) - minX) / spanX) * cellsX));
-      const cz = Math.min(cellsZ - 1, Math.floor(((zOf(i) - minZ) / spanZ) * cellsZ));
-      const key = cz * cellsX + cx;
-      (crowns.get(key) ?? crowns.set(key, []).get(key)!).push(i);
-    }
-    return [...crowns.values()];
+    // A flat roof, slope or ridge won't fall away from the centre on all four sides.
+    if (core.length < 3) return false;
+    const median = core.sort((a, b) => a - b)[Math.floor(core.length / 2)];
+    return sides.every((side) => side.length >= 2 &&
+      side.filter((height) => height <= median - MIN_CROWN_RELIEF_M).length >= 0.75 * side.length);
   }
 }
 

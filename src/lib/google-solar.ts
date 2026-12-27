@@ -25,6 +25,8 @@ import { selectPrimaryBuildingSegments } from "@/lib/building-filter";
 import { buildPanelPolygonPath, normalizeDegrees } from "@/lib/panel-geometry";
 import { regularizeSolarPanels } from "@/lib/panel-layout";
 import { estimateAnnualSolarSavings } from "@/lib/solar-savings";
+import { estimateAnnualAcKwh } from "@/lib/solar-production";
+import { getSelectedPanelEnergy } from "@/lib/selected-panel-energy";
 
 const GOOGLE_MAPS_KEY = process.env.GOOGLE_MAPS_API_KEY;
 const GOOGLE_SOLAR_KEY =
@@ -591,22 +593,10 @@ export function buildSolarRoofAnalysis(params: {
         ? Number(maxConfig?.yearlyEnergyDcKwh ?? 0) / maxPanelCapacity
         : panelCapacityWatts * 4.8,
   });
-  const recommendedConfig =
-    findPanelConfig(solarPanelConfigs, panelCount) ?? maxConfig;
-  const energyPerPanelKwh =
-    panelCount > 0 && Number(recommendedConfig?.yearlyEnergyDcKwh ?? 0) > 0
-      ? Number(recommendedConfig?.yearlyEnergyDcKwh ?? 0) / panelCount
-      : panelCapacityWatts * 4.8;
-  const annualKwh = Math.round(
-    Number(recommendedConfig?.yearlyEnergyDcKwh ?? 0) > 0
-      ? Number(recommendedConfig?.yearlyEnergyDcKwh ?? 0)
-      : trimmedSolarPanels.length > 0
-        ? trimmedSolarPanels
-            .slice(0, panelCount)
-            .reduce((sum, panel) => sum + Math.max(panel.yearlyEnergyDcKwh, 0), 0)
-        : panelCount * energyPerPanelKwh
-  );
-  const annualSavingsUSD = estimateAnnualSolarSavings({ annualKwh });
+  const annualKwh = Math.round(getSelectedPanelEnergy({
+    solarPanels: trimmedSolarPanels, solarPanelConfigs, panelWidthMeters, panelHeightMeters,
+  }, panelCount));
+  const annualSavingsUSD = estimateAnnualSolarSavings({ annualKwh: estimateAnnualAcKwh(annualKwh) });
   const roofSegmentsOut = buildRoofSegmentOutlines(
     roofSegments,
     primarySegmentIndices,
@@ -693,6 +683,8 @@ export function buildSolarRoofAnalysis(params: {
       panelWidthMeters,
       panelHeightMeters,
       annualSunlightHours: Math.round(solarPotential.maxSunshineHoursPerYear ?? 1800),
+      ...(!Number.isFinite(solarPotential.maxSunshineHoursPerYear)
+        ? { sunlightHoursEstimated: true as const } : {}),
       shadingRisk,
       shadeNote: buildShadeNote(shadingRisk, keptRoofSegments.length),
       rooftopConfidenceScore,
@@ -762,6 +754,9 @@ function normalizeSolarPanel(
     },
     orientation: panel.orientation === "LANDSCAPE" ? "LANDSCAPE" : "PORTRAIT",
     azimuthDeg: clamp(Math.round(azimuthSource), 0, 359),
+    ...(!Number.isFinite(segment?.pitchDegrees) ||
+      (pitchDeg > 0 && !Number.isFinite(panel.azimuthDegrees) && !Number.isFinite(segmentAzimuth))
+      ? { directionUnknown: true as const } : {}),
     pitchDeg,
     rowIndex: Number.isFinite(Number(panel.rowIndex))
       ? Math.round(Number(panel.rowIndex))
@@ -871,11 +866,14 @@ function averageSunshine(segments: RoofSegmentStats[]) {
 }
 
 function medianSunshine(values: number[]) {
-  if (!values.length) {
+  if (!values.length || values.some((value, i) =>
+    !Number.isFinite(value) || value < 0 || (i > 0 && value < values[i - 1])
+  )) {
     return Number.NaN;
   }
 
-  return values[Math.floor(values.length / 2)] ?? Number.NaN;
+  const middle = (values.length - 1) / 2;
+  return (values[Math.floor(middle)] + values[Math.ceil(middle)]) / 2;
 }
 
 function buildShadeNote(shadingRisk: ShadingRisk, segmentsCount: number) {
@@ -1015,6 +1013,7 @@ function buildRoofSegmentOutlines(
       label,
       pitchDeg: roundTo(segment.pitchDegrees ?? defaultPitch, 1),
       azimuthDeg: clamp(Math.round(segment.azimuthDegrees ?? defaultAzimuth), 0, 359),
+      ...(Number.isFinite(sunshineScore) ? { medianSunHours: Math.round(sunshineScore) } : {}),
       areaM2: roundTo(areaM2, 1),
       panelsFit,
       usable,

@@ -8,7 +8,7 @@ async function main() {
   const directory = path.resolve("output/pdf", phase);
   await mkdir(directory, { recursive: true });
   const results = [];
-  for (const variant of ["standard", "long", "missing"]) {
+  for (const variant of ["standard", "long", "missing", "current", "low-bill"]) {
     const fixture = installPdfFixture(makePdfLead(variant));
     try {
       const { GET } = await import("../src/app/api/report/pdf/route");

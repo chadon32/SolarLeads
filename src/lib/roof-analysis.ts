@@ -1,4 +1,5 @@
 import { estimateAnnualSolarSavings } from "@/lib/solar-savings";
+import { estimateAnnualAcKwh } from "@/lib/solar-production";
 
 export type RoofViewport = {
   northeast: {
@@ -36,6 +37,8 @@ export type RoofGeoBounds = {
 
 export type RoofSegment = {
   label: RoofPlaneLabel;
+  /** Midpoint of the provider's annual sunshine quantiles on this plane. */
+  medianSunHours?: number;
   pitchDeg: number;
   azimuthDeg: number;
   areaM2: number;
@@ -59,6 +62,8 @@ export type SolarPanelPlacement = {
   orientation: "PORTRAIT" | "LANDSCAPE";
   /** Roof-segment facing direction (degrees clockwise from true north). */
   azimuthDeg: number;
+  /** A default angle can position artwork, but should not drive direction claims. */
+  directionUnknown?: true;
   /**
    * Roof-segment pitch in degrees. Panel centers are ground lat/lng, so the
    * along-azimuth panel edge must be foreshortened by cos(pitch) when drawn
@@ -94,6 +99,7 @@ export type RoofAnalysis = {
   acceptedPanelCount?: number;
   rejectedPanelCandidateCount?: number;
   systemKw: number;
+  /** Raw DC yield, like yearlyEnergyDcKwh. Consumer metrics use AC instead. */
   annualKwh: number;
   annualSavingsUSD: number;
   carbonOffsetFactorKgPerMwh?: number;
@@ -101,6 +107,7 @@ export type RoofAnalysis = {
   panelWidthMeters: number;
   panelHeightMeters: number;
   annualSunlightHours: number;
+  sunlightHoursEstimated?: true;
   shadingRisk: ShadingRisk;
   shadeNote: string;
   rooftopConfidenceScore: number;
@@ -140,7 +147,7 @@ export function buildFallbackRoofAnalysis(params: {
   const panelCount = clamp(Math.floor((usableAreaM2 / 2.2) * 0.85), 12, 26);
   const systemKw = roundTo(panelCount * 0.4, 1);
   const annualKwh = Math.round(systemKw * 1706);
-  const annualSavingsUSD = estimateAnnualSolarSavings({ annualKwh });
+  const annualSavingsUSD = estimateAnnualSolarSavings({ annualKwh: estimateAnnualAcKwh(annualKwh) });
 
   const roofShape: RoofShape =
     widthM > 15 ? "complex" : widthM > 13.4 ? "hip" : "gable";
@@ -218,6 +225,7 @@ export function buildFallbackRoofAnalysis(params: {
     panelWidthMeters: 1.1,
     panelHeightMeters: 1.7,
     annualSunlightHours: 1800,
+    sunlightHoursEstimated: true,
     shadingRisk: "low",
     shadeNote: "No significant shading detected.",
     rooftopConfidenceScore: span < 0.005 ? 62 : 48,
@@ -363,7 +371,7 @@ export function normalizeRoofAnalysis(
     Math.round(
       numberOrFallback(
         input.annualSavingsUSD,
-        estimateAnnualSolarSavings({ annualKwh })
+        estimateAnnualSolarSavings({ annualKwh: estimateAnnualAcKwh(annualKwh) })
       )
     )
   );
@@ -467,6 +475,8 @@ export function normalizeRoofAnalysis(
     panelWidthMeters,
     panelHeightMeters,
     annualSunlightHours,
+    ...(source !== "solar-api" || input.sunlightHoursEstimated === true || !Number.isFinite(input.annualSunlightHours)
+      ? { sunlightHoursEstimated: true as const } : {}),
     shadingRisk: shadingRiskOrFallback(input.shadingRisk, fallback.shadingRisk),
     shadeNote: stringOrFallback(input.shadeNote, fallback.shadeNote),
     rooftopConfidenceScore: clamp(
@@ -667,6 +677,9 @@ function normalizeRoofSegments(
           ),
           1
         ),
+        ...(typeof input.medianSunHours === "number" && Number.isFinite(input.medianSunHours) &&
+          input.medianSunHours >= 0 && input.medianSunHours <= 8760
+          ? { medianSunHours: Math.round(input.medianSunHours) } : {}),
         panelsFit: Math.max(
           0,
           Math.round(
@@ -733,6 +746,8 @@ function normalizeSolarPanels(value: unknown, fallback: SolarPanelPlacement[]) {
           359
         ),
         pitchDeg: clamp(numberOrFallback(input.pitchDeg, 0), 0, 89),
+        ...(input.directionUnknown === true || !Number.isFinite(input.pitchDeg) ||
+          !Number.isFinite(input.azimuthDeg) ? { directionUnknown: true as const } : {}),
         rowIndex: nullableInteger(input.rowIndex),
         columnIndex: nullableInteger(input.columnIndex),
         yearlyEnergyDcKwh: Math.max(

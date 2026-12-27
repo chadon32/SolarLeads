@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { AC_OUTPUT_SOURCE, annualEnergyMatch, annualMatchLabel, readAnnualUsage } from "@/lib/annual-usage-match";
+import { annualEnergyMatch, annualMatchLabel, readAnnualUsage } from "@/lib/annual-usage-match";
+import { AC_OUTPUT_FACTOR, AC_OUTPUT_SOURCE } from "@/lib/solar-production";
 import type { RoofAnalysis } from "@/lib/roof-analysis";
 import { getPanelFit, type SolarPanel } from "@/lib/solarPanels";
 
@@ -23,16 +24,16 @@ function LayoutMatch({ title, count, energy }: {
   </div>;
 }
 
-export function AnnualUsageMatch({ analysis, panel, currentCount, currentDc, maxCount, draft, onDraft, onApply }: {
-  analysis: RoofAnalysis; panel: SolarPanel; currentCount: number; currentDc: number; maxCount: number;
+export function AnnualUsageMatch({ analysis, panel, currentCount, currentAc, maxCount, draft, onDraft, onApply }: {
+  analysis: RoofAnalysis; panel: SolarPanel; currentCount: number; currentAc: number; maxCount: number;
   draft: UsageMatchDraft; onDraft: (draft: UsageMatchDraft) => void; onApply?: (count: number) => void;
 }) {
   const usage = readAnnualUsage(draft.usage);
-  const available = analysis.validSite && analysis.source === "solar-api" && currentCount > 0 && currentDc > 0 && Number.isFinite(currentDc);
+  const available = analysis.validSite && analysis.source === "solar-api" && currentCount > 0 && currentAc > 0 && Number.isFinite(currentAc);
   const needsMax = available && usage.kind === "valid" && maxCount > currentCount;
   const maxFit = useMemo(() => needsMax ? getPanelFit(panel, { roofData: analysis, selectedPanelCount: maxCount }) : null,
     [needsMax, analysis, panel, maxCount]);
-  const current = available && usage.kind === "valid" ? annualEnergyMatch(currentDc, usage.kwh) : null;
+  const current = available && usage.kind === "valid" ? annualEnergyMatch(currentAc, usage.kwh) : null;
   const maximum = maxFit && maxFit.maxPanelsFit === maxCount && usage.kind === "valid"
     ? annualEnergyMatch(maxFit.annualKwh, usage.kwh) : null;
   const previous = draft.previous;
@@ -65,7 +66,7 @@ export function AnnualUsageMatch({ analysis, panel, currentCount, currentDc, max
       {current && <p className="mt-3 text-sm text-ink-muted">An annual energy match does not mean a zero bill or round-the-clock solar power.</p>}
       <details className="mt-2 text-sm text-ink-muted">
         <summary className="min-h-11 cursor-pointer py-3 font-semibold text-ink">How the comparison works</summary>
-        <p className="leading-6">For this comparison, modeled panel output is multiplied by 85% to estimate usable AC energy, following the <a className="underline" href={AC_OUTPUT_SOURCE} target="_blank" rel="noreferrer">Google Solar API method</a>. Usage stays in this browser tab and clears on refresh. It does not change bill assumptions or go into your report. Trying a layout updates the panel count.</p>
+        <p className="leading-6">Both this comparison and your savings use {AC_OUTPUT_FACTOR * 100}% of modeled panel output as usable AC electricity, following the <a className="underline" href={AC_OUTPUT_SOURCE} target="_blank" rel="noreferrer">Google Solar API method</a>. Usage stays in this browser tab and clears on refresh. It does not change bill assumptions or go into your report. Trying a layout updates the panel count.</p>
       </details>
     </>}
   </section>;

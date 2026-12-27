@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Focus, Hand, Minus, Plus, RotateCcw, Square, Trees, X } from "lucide-react";
+import { Focus, Hand, House, Minus, Plus, RotateCcw, Square, Trees, X } from "lucide-react";
 import * as THREE from "three";
 import { Canvas, type ThreeEvent } from "@react-three/fiber";
 import { Edges, Line } from "@react-three/drei";
@@ -248,27 +248,32 @@ export default function RoofScene3D({
   const showFlux = showSunlight && data.fluxTexture !== null;
   // The shadow frustum has to enclose the model and nearby trees.
   const shadowExtent = Math.max(20, data.extentMeters * 0.75);
-  const hasSurroundings = Boolean(data.context && (data.context.trees.length || data.context.buildings.length));
+  const treeCount = data.context?.trees.length ?? 0;
+  const roofCount = data.context?.buildings.length ?? 0;
+  const hasSurroundings = treeCount > 0 || roofCount > 0;
+  const surroundingsLabel = treeCount ? (roofCount ? "Trees and nearby roofs" : "Trees") : "Nearby roofs";
+  const SurroundingsIcon = treeCount ? Trees : House;
   const locked = coarsePointer && !exploring;
   const selected = selectedFace !== null ? faceFacts.get(selectedFace) : undefined;
   const selectedText = selected ? describeRoofFace(selected, panelsVisible) : null;
   const summary = [
     summarizeRoofFaces([...faceFacts.values()], panelsVisible),
     data.obstructions.length ? `${data.obstructions.length} raised rooftop feature${data.obstructions.length === 1 ? "" : "s"} from the elevation scan.` : "",
-    hasSurroundings ? `${data.context!.trees.length} trees and ${data.context!.buildings.length} neighbouring roofs from the elevation scan.` : "",
+    treeCount ? `${treeCount} possible tree${treeCount === 1 ? "" : "s"} inferred from the elevation scan.` : "",
+    roofCount ? `${roofCount} nearby roof${roofCount === 1 ? "" : "s"} from the elevation scan.` : "",
   ].filter(Boolean).join(" ");
 
   const surroundingsToggle = (
     <button
       type="button"
-      aria-label="Trees and nearby roofs"
+      aria-label={surroundingsLabel}
       aria-pressed={showSurroundings}
-      title="Trees and nearby roofs from the elevation scan"
+      title={`${surroundingsLabel} estimated from the elevation scan`}
       onClick={() => setShowSurroundings((value) => !value)}
       className={`flex h-11 w-11 flex-col items-center justify-center gap-0.5 rounded-card focus-visible:outline-2 focus-visible:outline-sky-200 ${showSurroundings ? "bg-white/10" : "hover:bg-white/10"}`}
     >
-      <Trees className="h-4 w-4" aria-hidden="true" />
-      <span aria-hidden="true" className="text-xs font-medium">Trees</span>
+      <SurroundingsIcon className="h-4 w-4" aria-hidden="true" />
+      <span aria-hidden="true" className="text-xs font-medium">{treeCount ? "Trees" : "Roofs"}</span>
     </button>
   );
   const doneButton = (
@@ -291,8 +296,8 @@ export default function RoofScene3D({
       data-rendered-panel-count={visiblePanels.length}
       data-roof-model={data.mode}
       data-face-count={data.faces.length}
-      data-tree-count={data.context?.trees.length ?? 0}
-      data-neighbor-count={data.context?.buildings.length ?? 0}
+      data-tree-count={treeCount}
+      data-neighbor-count={roofCount}
       data-testid="roof-scene-3d"
       role="region"
       aria-label="Interactive preliminary 3D roof model"
@@ -343,7 +348,7 @@ export default function RoofScene3D({
           />
         ))}
         {data.obstructions.length ? <RooftopFeatures obstructions={data.obstructions} /> : null}
-        {data.context && showSurroundings ? <Surroundings context={data.context} /> : null}
+        {hasSurroundings && data.context && showSurroundings ? <Surroundings context={data.context} /> : null}
         <PanelArray panels={visiblePanels} skin={skin} capacity={roofData.solarPanels.length} animate={!reducedMotion} />
         <ModuleOutlines panels={visiblePanels} />
         <CameraRig bounds={data.modelBounds} command={cameraCommand} safeInsets={safeInsets} />
