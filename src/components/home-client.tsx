@@ -976,6 +976,18 @@ export function HomeClient({
   );
 }
 
+function shouldDeferBackgroundVideo() {
+  const connection = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string; downlink?: number };
+  }).connection;
+  // Even a "4g" connection can need 15+ seconds for the decorative 3.8 MB clip.
+  return document.hidden ||
+    window.matchMedia("(max-width: 767px), (prefers-reduced-motion: reduce)").matches ||
+    connection?.saveData ||
+    ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "") ||
+    (typeof connection?.downlink === "number" && connection.downlink <= 2);
+}
+
 function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | null }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const animationFrameRef = useRef<number | null>(null);
@@ -1001,7 +1013,8 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
     }
 
     cancelFade();
-    const startOpacity = Number.parseFloat(video.style.opacity || "0");
+    const startOpacity = Number.parseFloat(video.style.opacity || "1");
+    if (startOpacity === targetOpacity) return;
     const startTime = window.performance.now();
 
     const tick = (time: number) => {
@@ -1022,67 +1035,57 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
   };
 
   useEffect(() => {
-    return () => {
-      cancelFade();
-      if (restartTimeoutRef.current !== null) {
-        window.clearTimeout(restartTimeoutRef.current);
-      }
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let idleHandle: number | undefined;
+    const startIfAllowed = () => {
+      if (!shouldDeferBackgroundVideo()) setVideoSourceReady(true);
     };
-  }, []);
-
-  useEffect(() => {
-    const reducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
-    ).matches;
-    const connection = (
-      window.navigator as Navigator & {
-        connection?: { saveData?: boolean };
+    const delayHandle = shouldDeferBackgroundVideo() ? undefined : window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        idleHandle = window.requestIdleCallback(startIfAllowed, { timeout: 1_500 });
+      } else {
+        startIfAllowed();
       }
-    ).connection;
-
-    if (reducedMotion || connection?.saveData || window.matchMedia("(max-width: 767px)").matches) {
-      return;
-    }
-
-    const idleWindow = window as Window & {
-      cancelIdleCallback?: (handle: number) => void;
-      requestIdleCallback?: (
-        callback: () => void,
-        options?: { timeout: number }
-      ) => number;
-    };
-    let idleHandle: number | null = null;
-    const delayHandle = window.setTimeout(() => {
-      if (idleWindow.requestIdleCallback) {
-        idleHandle = idleWindow.requestIdleCallback(
-          () => setVideoSourceReady(true),
-          { timeout: 1_500 }
-        );
-        return;
-      }
-
-      setVideoSourceReady(true);
     }, VIDEO_LOAD_DELAY_MS);
 
-    return () => {
+    const cancelPendingMotion = () => {
       window.clearTimeout(delayHandle);
-      if (idleHandle !== null) {
-        idleWindow.cancelIdleCallback?.(idleHandle);
+      if (idleHandle !== undefined) window.cancelIdleCallback?.(idleHandle);
+      cancelFade();
+      if (restartTimeoutRef.current !== null) window.clearTimeout(restartTimeoutRef.current);
+    };
+    const stopMotion = () => {
+      if (!motion.matches) return;
+      cancelPendingMotion();
+      const video = videoRef.current;
+      if (video) {
+        video.pause();
+        // Removing src alone leaves the active resource selected in Chrome.
+        video.removeAttribute("src");
+        video.load();
+        video.style.opacity = "1";
       }
+      userPausedRef.current = false;
+      fadingOutRef.current = false;
+      setUserPaused(false);
+      setVideoSourceReady(false);
+    };
+    motion.addEventListener("change", stopMotion);
+    return () => {
+      motion.removeEventListener("change", stopMotion);
+      cancelPendingMotion();
     };
   }, []);
 
   const handleLoadedData = () => {
-    if (userPausedRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      // Playback stays off, but the element must still be revealed: opacity
-      // only ever rises in `handlePlaying`, so leaving it at 0 here would give
-      // reduced-motion visitors a permanently black hero. Showing the poster
-      // gives them the still image instead of nothing.
-      fadeTo(1);
-      return;
-    }
-
-    void videoRef.current?.play().catch(() => fadeTo(1));
+    const video = videoRef.current;
+    if (!video || userPausedRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    void video.play().catch(() => {
+      if (video.hasAttribute("src") && video.paused) {
+        userPausedRef.current = true;
+        setUserPaused(true);
+      }
+    });
   };
 
   const handleVideoError = () => {
@@ -1149,7 +1152,7 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
   const togglePlayback = () => {
     const video = videoRef.current;
     if (!video) return;
-    // Keep mobile bandwidth for the address workflow until playback is requested.
+    // Reserve limited bandwidth for the address workflow unless playback is requested.
     if (!videoSourceReady) {
       setVideoSourceReady(true);
       return;
@@ -1179,7 +1182,7 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
     <div className="fixed inset-0 z-0 overflow-hidden bg-black">
       <video
         ref={videoRef}
-        src={videoSourceReady ? VIDEO_SRC : undefined}
+        src={videoSourceReady && !videoFailed ? VIDEO_SRC : undefined}
         poster={VIDEO_POSTER_SRC}
         muted
         aria-hidden="true"
@@ -1190,9 +1193,7 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
         onPlaying={handlePlaying}
         onTimeUpdate={handleTimeUpdate}
         onEnded={handleEnded}
-        className={`h-full w-full object-cover object-[50%_80%] ${
-          videoSourceReady ? "opacity-0" : "opacity-100"
-        }`}
+        className="h-full w-full object-cover object-[50%_80%]"
       />
     </div>
     {!videoFailed && controlSlot
@@ -1200,7 +1201,7 @@ function CinematicVideoBackground({ controlSlot }: { controlSlot: HTMLElement | 
           <button
             type="button"
             onClick={togglePlayback}
-            className={`print-static-ui inline-flex min-h-11 items-center rounded-full border border-white/15 px-4 text-xs font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 ${videoSourceReady ? "" : "md:hidden motion-reduce:hidden"}`}
+            className="print-static-ui inline-flex min-h-11 items-center rounded-full border border-white/15 px-4 text-xs font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 motion-reduce:hidden"
           >
             {!videoSourceReady ? "Play background" : userPaused ? "Resume background" : "Pause background"}
           </button>,
